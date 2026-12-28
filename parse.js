@@ -1,7 +1,7 @@
 'use strict';
 
-// ショートカットの結果（1行1件「種類|区分|内容|期限」）を読み取る。
-// 日付の計算は端末内AIに任せず、ここで行う。
+// 取り込む文字は2通り。話したままの文と、ショートカットの結果（1行1件「種類|区分|内容|期限」）。
+// 日付の計算は、どちらもここで行う。
 const Parse = (() => {
   const KINDS = ['タスク', '予定', 'メモ'];
   const AREAS = ['本業', '法人', '個人'];
@@ -76,27 +76,60 @@ const Parse = (() => {
     return h < 24 && min < 60 ? `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}` : '';
   }
 
-  // 形が崩れた行も捨てず、メモとして確認画面に出す。
+  // 話した文に出てくる日時の言い方。
+  const DAY = [
+    '(?:(?:再来週|来週|今週)の?)?[月火水木金土日]曜日?', '再来週|来週中?|今週中?',
+    '\\d{1,2}月\\d{1,2}日', '来月の?(?:\\d{1,2}日|末|月末)', '今月末|今月中|月末',
+    '\\d+日後|\\d+週間後', '明後日|あさって|明日|あした|今日中?|本日中?|今夜|今晩', '\\d{1,2}日(?!間)',
+  ].join('|');
+  const CLOCK = '(?:午前|午後)?\\d{1,2}時(?!間)(?:半|\\d{1,2}分)?';
+  const WHEN = new RegExp(`(?:(?:${DAY})(?:の?(?:${CLOCK}))?|${CLOCK})(?:までに|まで|には|に|から|は)?[、,]?`);
+  const AREA = { 本業: /本業/, 法人: /法人/, 個人: /個人|プライベート/ };
+
+  // 話した1文から、種類・区分・日時を決まった規則で読み取る。
+  function sentence(raw, now) {
+    let title = toDigits(raw.normalize('NFKC')).trim();
+    const said = (title.match(WHEN) || [''])[0].replace(/[、,]$/, '');
+    if (said) title = title.replace(WHEN, '');
+    const area = AREAS.find(a => AREA[a].test(title)) || '';
+    title = title
+      .replace(/^(?:それと|それから|あと|えっと|えーと|で|次に)[、,\s]*/, '')
+      .replace(/^(?:本業|法人|個人|プライベート)(?:の|で|は)?[、,\s]*/, '')
+      .replace(/^メモ[、,:\s]*/, '')
+      .replace(/^[、,\s]+|[、,\s]+$/g, '') || raw.trim();
+    const at = said ? time(said) : '';
+    const due = said ? date(said, now) : '';
+    const meeting = /打ち?合わ?せ|会議|面談|面接|予約|訪問|来客|会食|ミーティング/.test(title);
+    const action = /(?:[うくぐすつぬぶむる]|こと|たい|ください|確認|連絡|提出|作成|電話|送付|準備)$/.test(title);
+    const kind = /^\s*メモ/.test(raw) ? 'メモ' : meeting && said ? '予定' : action || said ? 'タスク' : 'メモ';
+    return { kind, area, title, due, time: at, said, unsure: Boolean(said && !due) };
+  }
+
+  function row(raw, now) {
+    const cells = raw.replace(/^[|｜]|[|｜]$/g, '').split(/[|｜]/).map(c => c.trim());
+    if (cells.length < 3) return { kind: 'メモ', area: '', title: raw, due: '', time: '', said: '', unsure: true };
+    const [kind, area, title] = cells;
+    const said = /^(なし|無し|不明|-)?$/.test(cells[3] || '') ? '' : cells[3];
+    const due = said ? date(said, now) : '';
+    return {
+      kind: KINDS.includes(kind) ? kind : 'メモ',
+      area: AREAS.includes(area) ? area : '',
+      title,
+      due,
+      time: said ? time(said) : '',
+      said,
+      unsure: !KINDS.includes(kind) || !title || Boolean(said && !due),
+    };
+  }
+
+  // 形が崩れた行も捨てず、確認画面に出す。
   function lines(text, now = new Date()) {
     return text.split(/\r?\n/)
       .map(l => l.replace(/^\s*(?:[-*・]|\d+[.)])\s*/, '').trim())
       .filter(l => l && !/^```/.test(l) && !/^\|?\s*種類\s*[|｜]/.test(l) && !/^[|｜\s:-]+$/.test(l))
-      .map(raw => {
-        const cells = raw.replace(/^[|｜]|[|｜]$/g, '').split(/[|｜]/).map(c => c.trim());
-        if (cells.length < 3) return { kind: 'メモ', area: '', title: raw, due: '', time: '', said: '', unsure: true };
-        const [kind, area, title] = cells;
-        const said = /^(なし|無し|不明|-)?$/.test(cells[3] || '') ? '' : cells[3];
-        const due = said ? date(said, now) : '';
-        return {
-          kind: KINDS.includes(kind) ? kind : 'メモ',
-          area: AREAS.includes(area) ? area : '',
-          title,
-          due,
-          time: said ? time(said) : '',
-          said,
-          unsure: !KINDS.includes(kind) || !title || Boolean(said && !due),
-        };
-      });
+      .flatMap(l => (/[|｜]/.test(l)
+        ? [row(l, now)]
+        : l.split(/[。！？!?]+/).filter(x => x.trim()).map(x => sentence(x, now))));
   }
 
   return { KINDS, AREAS, iso, addDays, date, time, lines };

@@ -2,7 +2,14 @@
 
 const $ = id => document.getElementById(id);
 
-const PROMPT = `次の「話した内容」を、用件ごとに1行へ分けてください。
+const PROMPT = `次の4つを順に行うショートカットを作ってください。
+1. 「テキストを音声入力」で、日本語で話した内容を受け取る。
+2. 「モデルを使用」で、オンデバイスのモデルに、下の「指示文」と1の結果をつなげて渡す。クラウドやChatGPTは使わない。
+3. モデルの返答を「クリップボードにコピー」する。
+4. モデルの返答を表示する。
+
+指示文:
+次の「話した内容」を、用件ごとに1行へ分けてください。
 各行は「種類|区分|内容|期限」の形だけで書き、説明や前置きは書かないでください。
 種類は、タスク、予定、メモのどれか。
 区分は、本業、法人、個人、不明のどれか。
@@ -14,7 +21,7 @@ const PROMPT = `次の「話した内容」を、用件ごとに1行へ分けて
 タスク|法人|請求書を送る|金曜まで
 予定|本業|打ち合わせ|来週火曜の15時
 
-話した内容: `;
+話した内容: （ここに1の結果を入れる）`;
 
 const SAMPLE = `タスク|本業|A案件の見積もりを出す|今日中
 予定|本業|B案件の打ち合わせ|明日の15時
@@ -127,8 +134,9 @@ function input(label, type, value, onChange) {
 
 function review(text) {
   draft = Parse.lines(text);
-  if (!draft.length) return askManual('コピーされた文字がありませんでした。ショートカットの結果を貼り付けてください。');
-  $('manual').hidden = true;
+  if (!draft.length) return toast('文字が入っていません');
+  $('add').hidden = true;
+  $('settings').hidden = true;
   $('review-list').replaceChildren(...draft.map(d => {
     const card = el('div', { className: d.unsure ? 'card unsure' : 'card' },
       input('内容', 'text', d.title, v => { d.title = v; }),
@@ -153,26 +161,26 @@ function review(text) {
   $('review').scrollIntoView();
 }
 
-function askManual(why) {
-  $('manual-why').textContent = why;
-  $('manual-text').value = '';
-  $('manual').hidden = false;
-  $('manual').scrollIntoView();
-}
-
-$('import').addEventListener('click', async () => {
-  let text;
-  try {
-    text = await navigator.clipboard.readText();
-  } catch {
-    askManual('コピーした内容を直接読めませんでした。下の欄を長押しして貼り付けてください。');
-    return;
-  }
-  review(text);
+$('open-add').addEventListener('click', () => {
+  $('settings').hidden = true;
+  $('review').hidden = true;
+  $('paste-note').textContent = '';
+  $('add').hidden = false;
+  scrollTo(0, 0);
+  $('add-text').focus();
 });
-$('manual-go').addEventListener('click', () => review($('manual-text').value));
-$('manual-cancel').addEventListener('click', () => { $('manual').hidden = true; });
-$('cancel').addEventListener('click', () => { draft = []; $('review').hidden = true; });
+$('add-go').addEventListener('click', () => review($('add-text').value));
+$('add-cancel').addEventListener('click', () => { $('add').hidden = true; });
+$('paste').addEventListener('click', async () => {
+  $('paste-note').textContent = '「ペースト」と出たら、それを押してください。';
+  try {
+    $('add-text').value = await navigator.clipboard.readText();
+    $('paste-note').textContent = $('add-text').value ? '' : 'コピーされた文字がありませんでした。';
+  } catch {
+    $('paste-note').textContent = '読めませんでした。もう一度押して、出てきた「ペースト」を押すか、上の欄を長押しして貼り付けてください。';
+  }
+});
+$('cancel').addEventListener('click', () => { draft = []; $('review').hidden = true; $('add').hidden = false; });
 $('save').addEventListener('click', guard(async () => {
   const items = draft.filter(d => d.title.trim());
   await store('readwrite', s => {
@@ -181,6 +189,7 @@ $('save').addEventListener('click', guard(async () => {
     }
   });
   draft = [];
+  $('add-text').value = '';
   $('review').hidden = true;
   await render();
   await checks();
@@ -214,7 +223,7 @@ $('open-settings').addEventListener('click', guard(async () => {
 }));
 $('copy-prompt').addEventListener('click', guard(async () => {
   await navigator.clipboard.writeText(PROMPT);
-  toast('指示文をコピーしました');
+  toast('作り方の文をコピーしました');
 }));
 $('sample').addEventListener('click', () => review(SAMPLE));
 

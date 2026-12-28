@@ -32,6 +32,8 @@ section > .item:only-of-type { border-radius: 12px; }
 .done .title { text-decoration: line-through; color: var(--quiet); }
 .late { color: var(--danger); }
 button { font: inherit; min-height: 44px; padding: 8px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+a.button { display: flex; align-items: center; justify-content: center; text-align: center; min-height: 44px; padding: 8px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); text-decoration: none; }
+ol { padding-left: 1.4em; }
 button.main { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
 button.quiet { background: none; border: 0; color: var(--accent); padding: 8px; }
 button.danger { color: var(--danger); margin-top: 24px; }
