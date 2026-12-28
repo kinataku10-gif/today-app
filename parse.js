@@ -3,7 +3,7 @@
 // 取り込む文字は2通り。話したままの文と、ショートカットの結果（1行1件「種類|区分|内容|期限」）。
 // 日付の計算は、どちらもここで行う。
 const Parse = (() => {
-  const KINDS = ['タスク', '予定', 'メモ'];
+  const KINDS = ['タスク', '予定', '長期', 'メモ'];
   const AREAS = ['本業', '法人', '個人'];
   const WEEK = '日月火水木金土';
   const DIGIT = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
@@ -95,13 +95,14 @@ const Parse = (() => {
     title = title
       .replace(/^(?:それと|それから|あと|えっと|えーと|で|次に)[、,\s]*/, '')
       .replace(/^(?:本業|法人|個人|プライベート)(?:の|で|は)?[、,\s]*/, '')
-      .replace(/^メモ[、,:\s]*/, '')
+      .replace(/^(?:メモ|長期(?:の仕事)?(?:で|の|は)?)[、,:\s]*/, '')
       .replace(/^[、,\s]+|[、,\s]+$/g, '') || raw.trim();
     const at = said ? time(said) : '';
     const due = said ? date(said, now) : '';
     const meeting = /打ち?合わ?せ|会議|面談|面接|予約|訪問|来客|会食|ミーティング/.test(title);
     const action = /(?:[うくぐすつぬぶむる]|こと|たい|ください|確認|連絡|提出|作成|電話|送付|準備)$/.test(title);
-    const kind = /^\s*メモ/.test(raw) ? 'メモ' : meeting && said ? '予定' : action || said ? 'タスク' : 'メモ';
+    const long = /^\s*(?:(?:本業|法人|個人|プライベート)の?)?長期/.test(raw);
+    const kind = /^\s*メモ/.test(raw) ? 'メモ' : long ? '長期' : meeting && said ? '予定' : action || said ? 'タスク' : 'メモ';
     return { kind, area, title, due, time: at, said, unsure: Boolean(said && !due) };
   }
 
@@ -123,16 +124,16 @@ const Parse = (() => {
   }
 
   // 形が崩れた行も捨てず、確認画面に出す。
-  function lines(text, now = new Date()) {
-    return text.split(/\r?\n/)
-      .map(l => l.replace(/^\s*(?:[-*・]|\d+[.)])\s*/, '').trim())
-      .filter(l => l && !/^```/.test(l) && !/^\|?\s*種類\s*[|｜]/.test(l) && !/^[|｜\s:-]+$/.test(l))
-      .flatMap(l => (/[|｜]/.test(l)
-        ? [row(l, now)]
-        : l.split(/[。！？!?]+/).filter(x => x.trim()).map(x => sentence(x, now))));
-  }
+  const split = text => text.split(/\r?\n/)
+    .map(l => l.replace(/^\s*(?:[-*・]|\d+[.)])\s*/, '').trim())
+    .filter(l => l && !/^```/.test(l) && !/^\|?\s*種類\s*[|｜]/.test(l) && !/^[|｜\s:-]+$/.test(l))
+    .flatMap(l => (/[|｜]/.test(l) ? [l] : l.split(/[。！？!?]+/).filter(x => x.trim())));
 
-  return { KINDS, AREAS, iso, addDays, date, time, lines };
+  const one = (raw, now = new Date()) => (/[|｜]/.test(raw) ? row(raw, now) : sentence(raw, now));
+
+  const lines = (text, now = new Date()) => split(text).map(l => one(l, now));
+
+  return { KINDS, AREAS, iso, addDays, date, time, split, one, lines };
 })();
 
 if (typeof module !== 'undefined') module.exports = Parse;

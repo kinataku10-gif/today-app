@@ -8,7 +8,7 @@
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#111418" media="(prefers-color-scheme: dark)">
-<title>自分管理 試作</title>
+<title>自分管理</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
@@ -16,14 +16,28 @@
 </head>
 <body>
 <header>
-  <div>
-    <h1 id="date"></h1>
-    <p id="net" role="status"></p>
-  </div>
-  <button id="open-settings" class="quiet" type="button">設定と確認</button>
+  <h1 id="date"></h1>
+  <p id="net" role="status"></p>
 </header>
 
 <main>
+  <div id="today">
+    <p id="summary"></p>
+    <button id="backup-note" data-view="settings" type="button" hidden>7日以上、控えを作っていません。ここから作れます</button>
+    <div id="today-hint"></div>
+    <div id="today-list"></div>
+  </div>
+
+  <div id="work" hidden>
+    <div id="areas" role="group" aria-label="仕事の区分"></div>
+    <div id="work-list"></div>
+  </div>
+
+  <div id="own" hidden>
+    <h2>個人</h2>
+    <div id="own-list"></div>
+  </div>
+
   <section id="review" hidden>
     <h2>内容を確認</h2>
     <p class="hint">まだ保存していません。違うところを直してから「確定する」を押してください。</p>
@@ -36,7 +50,7 @@
 
   <section id="add" hidden>
     <h2>話して追加</h2>
-    <p class="hint">キーボードの右下のマイクを押して話してください。用件ごとに「。」か改行で分けると、別々の用件になります。</p>
+    <p class="hint">キーボードの右下のマイクを押して話してください。用件ごとに「。」か改行で分けると、別々の用件になります。「本業」「法人」「個人」を入れると区分も付きます。</p>
     <textarea id="add-text" rows="5" aria-label="話した内容" placeholder="例：法人の請求書を金曜までに送る。来週火曜の15時に本業の打ち合わせ。"></textarea>
     <div class="row">
       <button id="add-cancel" class="quiet" type="button">やめる</button>
@@ -46,25 +60,25 @@
     <p id="paste-note" class="warn" role="status"></p>
   </section>
 
-  <div id="lists"></div>
+  <section id="words" hidden>
+    <h2>言葉の辞書</h2>
+    <p class="hint">案件名や人の名前など、誤変換されやすい言葉を登録します。話した内容を入れるときに自動で直します。このiPhoneの中だけに保存されます。</p>
+    <div id="hint-list"></div>
+    <h3>登録する</h3>
+    <label for="word-right">正しい言葉</label>
+    <input id="word-right" type="text" autocomplete="off">
+    <label for="word-wrong">間違われる形（いくつかあれば「、」で区切る。なくても登録できます）</label>
+    <input id="word-wrong" type="text" autocomplete="off">
+    <div class="row"><button id="word-add" class="main" type="button">登録する</button></div>
+    <h3>登録した言葉</h3>
+    <div id="word-list" class="list"></div>
+    <button data-view="settings" class="quiet" type="button">設定に戻る</button>
+  </section>
 
   <section id="settings" hidden>
-    <h2>設定と確認</h2>
+    <h2>設定と控え</h2>
     <dl id="checks"></dl>
-    <button id="sample" type="button">見本で試す</button>
-    <h3>iPhoneのAIに整理させる（なくても使えます）</h3>
-    <p class="hint">このアプリの中ではなく、iPhoneに最初から入っている別のアプリ「ショートカット」で作ります。</p>
-    <ol class="hint">
-      <li>下の「作り方の文をコピー」を押す</li>
-      <li>「ショートカットアプリを開く」を押す。開かなければ、ホーム画面から「ショートカット」を開いて「＋」を押す</li>
-      <li>「ショートカットを説明」の欄に貼り付けて送る</li>
-      <li>できあがったら、「モデルを使用」のモデルが「オンデバイス」なのを確かめる</li>
-    </ol>
-    <textarea id="prompt" rows="6" readonly aria-label="ショートカットの作り方の文"></textarea>
-    <div class="row">
-      <button id="copy-prompt" type="button">作り方の文をコピー</button>
-      <a class="button" href="shortcuts://create-shortcut">ショートカットアプリを開く</a>
-    </div>
+    <div class="row"><button data-view="words" type="button">言葉の辞書を開く</button></div>
     <h3>控えを作る</h3>
     <p class="hint">パスワードで暗号化したファイルを作ります。アプリの置き場所を変えるときも、これで移します。パスワードを忘れると開けません。</p>
     <label for="pass">パスワード（8文字以上）</label>
@@ -82,14 +96,50 @@
     <label for="file-pass">控えのパスワード</label>
     <input id="file-pass" type="password" autocomplete="off">
     <div class="row"><button id="restore" type="button">読み込む</button></div>
-    <h3>データを消す</h3>
-    <button id="wipe" class="danger" type="button">すべて消す</button>
+    <h3>iPhoneのAIに整理させる（なくても使えます）</h3>
+    <p class="hint">このアプリの中ではなく、iPhoneに最初から入っている別のアプリ「ショートカット」で作ります。</p>
+    <ol class="hint">
+      <li>下の「作り方の文をコピー」を押す</li>
+      <li>「ショートカットアプリを開く」を押す。開かなければ、ホーム画面から「ショートカット」を開いて「＋」を押す</li>
+      <li>「ショートカットを説明」の欄に貼り付けて送る</li>
+      <li>できあがったら、「モデルを使用」のモデルが「オンデバイス」なのを確かめる</li>
+    </ol>
+    <textarea id="prompt" rows="6" readonly aria-label="ショートカットの作り方の文"></textarea>
+    <div class="row">
+      <button id="copy-prompt" type="button">作り方の文をコピー</button>
+      <a class="button" href="shortcuts://create-shortcut">ショートカットアプリを開く</a>
+    </div>
+    <h3>見本とデータの消去</h3>
+    <div class="row">
+      <button id="sample" type="button">見本を入れる</button>
+      <button id="wipe" class="danger" type="button">すべて消す</button>
+    </div>
   </section>
 </main>
 
+<dialog id="edit" aria-label="用件の編集">
+  <div id="edit-form"></div>
+  <div class="row">
+    <button id="edit-close" class="quiet" type="button">閉じる</button>
+    <button id="edit-save" class="main" type="button">保存する</button>
+  </div>
+  <div class="row">
+    <button id="edit-today" type="button">今日やる</button>
+    <button id="edit-delete" class="danger" type="button">消す</button>
+  </div>
+  <button id="edit-finish" type="button" hidden>この長期の仕事を終える</button>
+</dialog>
+
 <p id="toast" role="status"></p>
-<nav><button id="open-add" class="main" type="button">話して追加</button></nav>
+<button id="open-add" class="main" type="button">話して追加</button>
+<nav aria-label="画面">
+  <button data-view="today" type="button">今日</button>
+  <button data-view="work" type="button">仕事</button>
+  <button data-view="own" type="button">個人</button>
+  <button data-view="settings" type="button">設定</button>
+</nav>
 <script src="parse.js"></script>
+<script src="words.js"></script>
 <script src="backup.js"></script>
 <script src="app.js"></script>
 </body>

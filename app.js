@@ -11,9 +11,10 @@ const PROMPT = `次の4つを順に行うショートカットを作ってくだ
 指示文:
 次の「話した内容」を、用件ごとに1行へ分けてください。
 各行は「種類|区分|内容|期限」の形だけで書き、説明や前置きは書かないでください。
-種類は、タスク、予定、メモのどれか。
+種類は、タスク、予定、長期、メモのどれか。
 区分は、本業、法人、個人、不明のどれか。
 期限は、話に出た言い方をそのまま書く。日付の計算はしない。なければ「なし」。
+音声入力の誤変換と思われる言葉は、文脈から直す。人や会社の名前は変えない。
 話していないことは足さないでください。
 
 例
@@ -27,25 +28,38 @@ const SAMPLE = `タスク|本業|A案件の見積もりを出す|今日中
 予定|本業|B案件の打ち合わせ|明日の15時
 タスク|法人|サンプル商事へ請求書を送る|3日後
 タスク|個人|問題集を1章進める|そのうち
+長期|本業|D案件の立ち上げ|なし
 メモ|法人|C案件は次回に価格の話をする|なし`;
 
 // ---- 保存（iPhoneの中のIndexedDBだけを使う） ----
 const opened = new Promise((resolve, reject) => {
-  const req = indexedDB.open('jibun-proto', 1);
-  req.onupgradeneeded = () => req.result.createObjectStore('items', { keyPath: 'id' });
-  req.onsuccess = () => resolve(req.result);
+  const req = indexedDB.open('jibun-proto', 2);
+  req.onupgradeneeded = e => {
+    if (e.oldVersion < 1) req.result.createObjectStore('items', { keyPath: 'id' });
+    // words: 辞書。hints: 登録の候補と、「出さない」にしたもの。
+    if (e.oldVersion < 2) {
+      req.result.createObjectStore('words', { keyPath: 'word' });
+      req.result.createObjectStore('hints', { keyPath: 'id' });
+    }
+  };
+  req.onsuccess = () => {
+    req.result.onversionchange = () => req.result.close();
+    resolve(req.result);
+  };
   req.onerror = () => reject(req.error);
 });
 
-async function store(mode, run) {
+async function store(mode, run, name = 'items') {
   const db = await opened;
   return new Promise((resolve, reject) => {
-    const tx = db.transaction('items', mode);
-    const req = run(tx.objectStore('items'));
+    const tx = db.transaction(name, mode);
+    const req = run(tx.objectStore(name));
     tx.oncomplete = () => resolve(req && req.result);
     tx.onabort = tx.onerror = () => reject(tx.error);
   });
 }
+
+const allOf = name => store('readonly', s => s.getAll(), name);
 
 // ---- 表示の部品 ----
 function el(tag, props = {}, ...children) {
@@ -74,77 +88,383 @@ const shortDate = s => {
   return `${m}/${d}（${'日月火水木金土'[new Date(y, m - 1, d).getDay()]}）`;
 };
 
-// ---- 今日の一覧 ----
-function row(item) {
-  const today = Parse.iso(new Date());
-  const late = item.due && item.due < today && !item.done;
-  const when = [item.due && shortDate(item.due), item.time, late && '期限を過ぎています'].filter(Boolean).join(' ');
-  const body = el('span', { className: 'body' }, el('span', { className: 'title', textContent: item.title }));
-  const meta = [item.area, item.kind === '予定' ? '予定' : '', when].filter(Boolean).join('・');
-  if (meta) body.append(el('span', { className: late ? 'meta late' : 'meta', textContent: meta }));
+const WEEK = '日月火水木金土';
+const isLong = i => i.kind === '長期';
+const isMemo = i => i.kind === 'メモ';
+const put = item => store('readwrite', s => s.put(item));
 
-  if (item.kind === 'メモ') return el('div', { className: 'item' }, body);
-  const box = el('input', { type: 'checkbox', checked: item.done });
-  box.addEventListener('change', guard(async () => {
-    await store('readwrite', s => s.put({ ...item, done: box.checked }));
-    await render();
+const allItems = async () => (await store('readonly', s => s.getAll()))
+  .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999')
+    || (a.time || '99').localeCompare(b.time || '99')
+    || a.createdAt - b.createdAt);
+
+// ---- 画面の切り替え ----
+const VIEWS = ['today', 'work', 'own', 'settings', 'words', 'add', 'review'];
+let view = 'today';
+let area = '本業';
+
+async function show(name) {
+  view = name;
+  for (const v of VIEWS) $(v).hidden = v !== name;
+  for (const b of document.querySelectorAll('[data-view]')) {
+    if (b.dataset.view === name && b.closest('nav')) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  }
+  $('open-add').hidden = ['add', 'review', 'settings', 'words'].includes(name);
+  scrollTo(0, 0);
+  await render();
+}
+
+// ---- 一覧の部品 ----
+function group(name, nodes, empty) {
+  if (!nodes.length && !empty) return [];
+  return [el('section', {}, el('h2', { textContent: name }),
+    ...(nodes.length ? [el('div', { className: 'list' }, ...nodes)] : [el('p', { className: 'hint', textContent: empty })]))];
+}
+
+function line({ title, meta, late, done, check, open }) {
+  const text = el('button', { type: 'button', className: 'body' }, el('span', { className: 'title', textContent: title }));
+  if (meta) text.append(el('span', { className: late ? 'meta late' : 'meta', textContent: meta }));
+  text.addEventListener('click', open);
+  const node = el('div', { className: done ? 'item done' : 'item' });
+  if (check) {
+    const box = el('input', { type: 'checkbox', checked: Boolean(done), ariaLabel: `${title}を完了にする` });
+    box.addEventListener('change', guard(() => check(box.checked)));
+    node.append(el('label', { className: 'tick' }, box));
+  }
+  node.append(text);
+  return node;
+}
+
+function row(item, { showArea = false } = {}) {
+  const today = Parse.iso(new Date());
+  const late = Boolean(item.due && item.due < today && !item.done);
+  return line({
+    title: item.title,
+    late,
+    done: item.done,
+    meta: [
+      showArea && (item.area || '区分なし'),
+      item.kind === '予定' && '予定',
+      item.due && item.due !== today && shortDate(item.due),
+      item.time,
+      late && '期限を過ぎています',
+    ].filter(Boolean).join('・'),
+    check: isMemo(item) ? null : async on => {
+      await put({ ...item, done: on, doneOn: on ? today : '' });
+      await render();
+    },
+    open: () => edit(item),
+  });
+}
+
+// 長期の仕事は「次の一歩」を1つだけ出す。終えたら次を決めてもらう。
+function stepRow(item, { showArea = false } = {}) {
+  const place = [showArea && (item.area || '区分なし'), item.title].filter(Boolean).join('・');
+  if (!item.next) return line({ title: '次の一歩を決める', meta: place, open: () => edit(item, 'next') });
+  return line({
+    title: item.next,
+    meta: place,
+    check: async () => {
+      await put({ ...item, next: '', steps: [...(item.steps || []), { text: item.next, on: Parse.iso(new Date()) }] });
+      await render();
+      toast('終わりました。次の一歩を決めてください');
+    },
+    open: () => edit(item, 'next'),
+  });
+}
+
+// ---- 今日 ----
+async function renderToday(items) {
+  const now = new Date();
+  const today = Parse.iso(now);
+  const soon = Parse.iso(Parse.addDays(now, 7));
+  const live = i => !i.done || i.doneOn === today;
+  const doneLast = (a, b) => Number(Boolean(a.done)) - Number(Boolean(b.done));
+  const tasks = items.filter(i => i.kind === 'タスク' && live(i));
+  const own = i => i.area === '個人';
+
+  const events = items.filter(i => i.kind === '予定' && i.due === today);
+  const missed = items.filter(i => i.kind === '予定' && i.due && i.due < today && !i.done);
+  const work = tasks.filter(i => !own(i) && ((i.due && i.due <= today) || i.doneOn === today)).sort(doneLast);
+  const near = tasks.filter(i => own(i) && ((i.due && i.due <= soon) || i.doneOn === today)).sort(doneLast);
+  const long = items.filter(i => isLong(i) && !own(i) && !i.done);
+  const later = items.filter(i => !own(i) && !i.done && !isLong(i) && !isMemo(i) && i.due > today && i.due <= soon).length;
+
+  const counted = [...events, ...work, ...near.filter(i => (i.due && i.due <= today) || i.doneOn === today)];
+  $('summary').textContent = counted.length
+    ? `今日は${counted.length}件、うち${counted.filter(i => i.done).length}件完了`
+    : '今日の用件はまだありません';
+
+  const nodes = [
+    ...group('予定', [...missed, ...events].map(i => row(i, { showArea: true }))),
+    ...group('今日の仕事', work.map(i => row(i, { showArea: true })), '今日が期限の仕事はありません。'),
+    ...group('期限が近いプライベート', near.map(i => row(i))),
+    ...group('長期の仕事の次の一歩', long.map(i => stepRow(i, { showArea: true }))),
+  ];
+  if (later) {
+    const more = el('button', { type: 'button', className: 'quiet', textContent: `7日以内の仕事があと${later}件あります` });
+    more.addEventListener('click', guard(() => show('work')));
+    nodes.push(more);
+  }
+  $('today-list').replaceChildren(...nodes);
+  $('backup-note').hidden = !backupDue(items);
+  const [first] = await suggestions(items);
+  $('today-hint').replaceChildren(...(first ? [hintCard(first)] : []));
+}
+
+// ---- 仕事・個人 ----
+function renderArea(target, items) {
+  const now = new Date();
+  const today = Parse.iso(now);
+  const soon = Parse.iso(Parse.addDays(now, 7));
+  const dated = items.filter(i => !i.done && !isLong(i) && !isMemo(i));
+  const longs = items.filter(i => isLong(i) && !i.done);
+  const finished = items.filter(i => i.done).sort((a, b) => (b.doneOn || '').localeCompare(a.doneOn || '')).slice(0, 30);
+  const nodes = [
+    ...group('今日まで', dated.filter(i => i.due && i.due <= today).map(i => row(i))),
+    ...group('7日以内', dated.filter(i => i.due > today && i.due <= soon).map(i => row(i))),
+    ...group('それ以降', dated.filter(i => i.due > soon).map(i => row(i))),
+    ...group('期限なし', dated.filter(i => !i.due).map(i => row(i))),
+    ...group('長期', longs.map(i => stepRow(i))),
+    ...group('メモ', items.filter(i => isMemo(i)).map(i => row(i))),
+  ];
+  if (!nodes.length) nodes.push(el('p', { className: 'hint empty', textContent: 'まだありません。「話して追加」から入れてください。' }));
+  if (finished.length) {
+    nodes.push(el('details', {}, el('summary', { textContent: `終わったもの（${finished.length}件）` }),
+      el('div', { className: 'list' }, ...finished.map(i => row(i)))));
+  }
+  target.replaceChildren(...nodes);
+}
+
+function renderWork(items) {
+  const none = items.filter(i => !i.area && !i.done).length;
+  if (!none && !area) area = '本業';
+  const tabs = [['本業', '本業'], ['法人', '法人'], ...(none ? [['', `区分なし ${none}`]] : [])];
+  $('areas').replaceChildren(...tabs.map(([value, name]) => {
+    const b = el('button', { type: 'button', textContent: name, ariaPressed: String(area === value) });
+    b.addEventListener('click', guard(async () => { area = value; await render(); }));
+    return b;
   }));
-  return el('label', { className: item.done ? 'item done' : 'item' }, box, body);
+  renderArea($('work-list'), items.filter(i => (i.area || '') === area));
 }
 
 async function render() {
   const now = new Date();
-  const today = Parse.iso(now);
-  const soon = Parse.iso(Parse.addDays(now, 7));
-  $('date').textContent = `${now.getMonth() + 1}月${now.getDate()}日（${'日月火水木金土'[now.getDay()]}）`;
-
-  const items = (await store('readonly', s => s.getAll()))
-    .sort((a, b) => a.done - b.done
-      || (a.due || '9999').localeCompare(b.due || '9999')
-      || (a.time || '99').localeCompare(b.time || '99'));
-  const todo = items.filter(i => i.kind !== 'メモ');
-  const groups = [
-    ['今日', todo.filter(i => i.due && i.due <= today && !(i.done && i.due < today)), '今日の用件はありません。'],
-    ['7日以内', todo.filter(i => i.due > today && i.due <= soon)],
-    ['それ以降・期限なし', todo.filter(i => !i.due || i.due > soon)],
-    ['メモ', items.filter(i => i.kind === 'メモ')],
-  ];
-  $('lists').replaceChildren(...groups
-    .filter(([, list, empty]) => list.length || empty)
-    .map(([name, list, empty]) => el('section', {},
-      el('h2', { textContent: name }),
-      ...(list.length ? list.map(row) : [el('p', { className: 'hint', textContent: empty })]))));
+  $('date').textContent = `${now.getMonth() + 1}月${now.getDate()}日（${WEEK[now.getDay()]}）`;
+  const items = await allItems();
+  if (view === 'today') await renderToday(items);
+  if (view === 'work') renderWork(items);
+  if (view === 'own') renderArea($('own-list'), items.filter(i => i.area === '個人'));
+  if (view === 'settings') await checks();
+  if (view === 'words') await renderWords(items);
 }
 
-// ---- 取り込みと確認 ----
-let draft = [];
+// ---- 入力欄 ----
+// iPhoneの日付欄は余白の分だけ幅からはみ出すため、枠と余白は外側の要素に付ける。
+function field(name, control) {
+  return el('label', { className: 'field' }, el('span', { textContent: name }), el('span', { className: 'box' }, control));
+}
 
-function select(label, options, value, onChange) {
-  const s = el('select', { ariaLabel: label }, ...options.map(([v, t]) => el('option', { value: v, textContent: t })));
+function select(name, options, value, onChange) {
+  const s = el('select', {}, ...options.map(([v, t]) => el('option', { value: v, textContent: t })));
   s.value = value;
   s.addEventListener('change', () => onChange(s.value));
-  return s;
+  return field(name, s);
 }
 
-function input(label, type, value, onChange) {
-  const i = el('input', { type, value, ariaLabel: label });
+function input(name, type, value, onChange) {
+  const i = el('input', { type, value });
   i.addEventListener('input', () => onChange(i.value));
-  return i;
+  return field(name, i);
 }
 
-function review(text) {
-  draft = Parse.lines(text);
+function fields(d) {
+  return [
+    input('内容', 'text', d.title, v => { d.title = v; }),
+    el('div', { className: 'fields' },
+      select('種類', Parse.KINDS.map(k => [k, k]), d.kind, v => { d.kind = v; }),
+      select('区分', [['', '区分なし'], ...Parse.AREAS.map(a => [a, a])], d.area, v => { d.area = v; }),
+      input('日付', 'date', d.due, v => { d.due = v; }),
+      input('時刻', 'time', d.time, v => { d.time = v; })),
+  ];
+}
+
+// 2回押したときだけ実行する。
+function twice(button, asking, run) {
+  const usual = button.textContent;
+  let armed;
+  const reset = () => { clearTimeout(armed); armed = undefined; button.textContent = usual; };
+  button.addEventListener('click', guard(async () => {
+    if (!armed) {
+      button.textContent = asking;
+      armed = setTimeout(reset, 4000);
+      return;
+    }
+    reset();
+    await run();
+  }));
+  return reset;
+}
+
+// ---- 1件の編集 ----
+let editing;
+function edit(item, focus) {
+  editing = { ...item };
+  const next = input('次の一歩', 'text', item.next || '', v => { editing.next = v; });
+  const showNext = () => { next.hidden = !isLong(editing); };
+  const form = el('div', {}, ...fields(editing), next);
+  form.addEventListener('change', showNext);
+  showNext();
+  const note = el('textarea', { rows: 3, value: item.note || '' });
+  note.addEventListener('input', () => { editing.note = note.value; });
+  form.append(field('メモ', note));
+  if (item.steps && item.steps.length) {
+    form.append(el('details', {}, el('summary', { textContent: `終わった一歩（${item.steps.length}件）` }),
+      ...item.steps.slice().reverse().map(s => el('p', { className: 'hint', textContent: `${shortDate(s.on)} ${s.text}` }))));
+  }
+  $('edit-form').replaceChildren(form);
+  $('edit-finish').hidden = !isLong(item) || item.done;
+  $('edit').showModal();
+  if (focus === 'next') next.querySelector('input').focus();
+}
+
+const closeEdit = guard(async () => { $('edit').close(); await render(); });
+$('edit-close').addEventListener('click', closeEdit);
+$('edit-save').addEventListener('click', guard(async () => {
+  if (!editing.title.trim()) return toast('内容を入れてください');
+  const old = await store('readonly', s => s.get(editing.id));
+  await put({ ...editing, title: editing.title.trim() });
+  if (old) await remember(old.title, editing.title.trim());
+  await closeEdit();
+}));
+$('edit-today').addEventListener('click', guard(async () => {
+  await put({ ...editing, due: Parse.iso(new Date()) });
+  await closeEdit();
+  toast('今日の用件にしました');
+}));
+$('edit-finish').addEventListener('click', guard(async () => {
+  await put({ ...editing, done: true, doneOn: Parse.iso(new Date()) });
+  await closeEdit();
+}));
+const resetDelete = twice($('edit-delete'), 'もう一度押すと消えます', async () => {
+  await store('readwrite', s => s.delete(editing.id));
+  await closeEdit();
+  toast('消しました');
+});
+$('edit').addEventListener('close', resetDelete);
+
+// ---- 言葉の辞書 ----
+async function register(word, wrongs) {
+  const old = await store('readonly', s => s.get(word), 'words');
+  const list = [...new Set([...(old ? old.wrongs : []), ...wrongs])].filter(w => w && w !== word);
+  await store('readwrite', s => s.put({ word, wrongs: list }), 'words');
+}
+
+// 本人が直した箇所を候補として覚える。登録するかどうかは本人が決める。
+async function remember(beforeText, afterText) {
+  const words = await allOf('words');
+  for (const { from, to } of Words.learn(beforeText, afterText)) {
+    const id = `${from}→${to}`;
+    const old = await store('readonly', s => s.get(id), 'hints');
+    const have = words.some(w => w.word === to && w.wrongs.includes(from));
+    if (!old && !have) await store('readwrite', s => s.put({ id, from, to, hidden: false }), 'hints');
+  }
+}
+
+async function suggestions(items) {
+  const [words, hints] = await Promise.all([allOf('words'), allOf('hints')]);
+  const known = new Set([...words.flatMap(w => [w.word, ...w.wrongs]), ...hints.filter(h => h.hidden).map(h => h.id)]);
+  return [
+    ...hints.filter(h => !h.hidden && h.from),
+    ...Words.frequent(items.map(i => i.title), known).slice(0, 5).map(f => ({ id: f.word, word: f.word, n: f.n })),
+  ];
+}
+
+function hintCard(h) {
+  const yes = el('button', { type: 'button', textContent: '登録する' });
+  const no = el('button', { type: 'button', className: 'quiet', textContent: '出さない' });
+  yes.addEventListener('click', guard(async () => {
+    await register(h.from ? h.to : h.word, h.from ? [h.from] : []);
+    if (h.from) await store('readwrite', s => s.delete(h.id), 'hints');
+    await render();
+    toast('辞書に登録しました');
+  }));
+  no.addEventListener('click', guard(async () => {
+    await store('readwrite', s => s.put({ ...h, hidden: true }), 'hints');
+    await render();
+  }));
+  return el('div', { className: 'card' },
+    el('p', { className: 'ask', textContent: h.from ? `次から「${h.from}」を「${h.to}」に直しますか` : `「${h.word}」を辞書に登録しますか` }),
+    el('p', { className: 'hint', textContent: h.from ? '話した内容を入れるとき、自動で置き換えます。' : `${h.n}件の用件に出ています。登録すると、似た誤変換があったときにお知らせします。` }),
+    el('div', { className: 'row' }, no, yes));
+}
+
+async function renderWords(items) {
+  const words = await allOf('words');
+  const hints = await suggestions(items);
+  $('hint-list').replaceChildren(...(hints.length ? [el('h3', { textContent: '登録の候補' }), ...hints.map(hintCard)] : []));
+  $('word-list').replaceChildren(...(words.length ? words.map(w => {
+    const drop = el('button', { type: 'button', className: 'danger', textContent: '消す' });
+    twice(drop, '本当に消す', async () => {
+      await store('readwrite', s => s.delete(w.word), 'words');
+      await render();
+    });
+    return el('div', { className: 'item word' },
+      el('span', { className: 'body' },
+        el('span', { className: 'title', textContent: w.word }),
+        el('span', { className: 'meta', textContent: w.wrongs.length ? `${w.wrongs.join('、')} を直す` : '似た言葉があればお知らせ' })),
+      drop);
+  }) : [el('p', { className: 'hint', textContent: 'まだ登録がありません。' })]));
+}
+
+$('word-add').addEventListener('click', guard(async () => {
+  const word = $('word-right').value.trim();
+  if (word.length < 2) return toast('正しい言葉を2文字以上で入れてください');
+  const wrongs = $('word-wrong').value.split(/[、,\s]+/).filter(Boolean);
+  if (wrongs.some(w => w.length < 2)) return toast('間違われる形も2文字以上で入れてください');
+  await register(word, wrongs);
+  $('word-right').value = $('word-wrong').value = '';
+  await render();
+  toast('辞書に登録しました');
+}));
+
+// ---- 話して追加 ----
+let draft = [];
+
+// 辞書で直した箇所と、似た言葉のお知らせ。どちらも1回押せば切り替わる。
+function wordNotes(d, title) {
+  const swap = (text, action, from, to, after) => {
+    const b = el('button', { type: 'button', textContent: action });
+    const line = el('div', { className: 'fix' }, el('span', { textContent: text }), b);
+    b.addEventListener('click', () => {
+      d.title = d.title.replaceAll(from, to);
+      after(from, to);
+      title.value = d.title;
+      line.remove();
+    });
+    return line;
+  };
+  const seen = new Set();
+  return [
+    ...d.marks.filter(m => !seen.has(m.from) && seen.add(m.from) && d.title.includes(m.to))
+      .map(m => swap(`辞書で直しました：${m.from} → ${m.to}`, '元に戻す', m.to, m.from, () => { d.heard = d.title; })),
+    ...d.like.map(m => swap(`「${m.from}」は「${m.to}」ですか`, '直す', m.from, m.to, () => {})),
+  ];
+}
+
+async function review(text) {
+  const words = await allOf('words');
+  draft = Parse.split(text).map(raw => {
+    const fixed = Words.apply(raw, words);
+    const d = Parse.one(fixed.text);
+    return { ...d, heard: d.title, marks: fixed.marks, like: Words.similar(d.title, words) };
+  });
   if (!draft.length) return toast('文字が入っていません');
-  $('add').hidden = true;
-  $('settings').hidden = true;
   $('review-list').replaceChildren(...draft.map(d => {
+    const parts = fields(d);
     const card = el('div', { className: d.unsure ? 'card unsure' : 'card' },
-      input('内容', 'text', d.title, v => { d.title = v; }),
-      el('div', { className: 'fields' },
-        select('種類', Parse.KINDS.map(k => [k, k]), d.kind, v => { d.kind = v; }),
-        select('区分', [['', '区分なし'], ...Parse.AREAS.map(a => [a, a])], d.area, v => { d.area = v; }),
-        input('日付', 'date', d.due, v => { d.due = v; }),
-        input('時刻', 'time', d.time, v => { d.time = v; })));
+      parts[0], ...wordNotes(d, parts[0].querySelector('input')), parts[1]);
     if (d.said) card.append(el('p', { className: 'hint', textContent: `話した言い方：${d.said}` }));
     if (d.unsure) {
       card.append(el('p', {
@@ -157,20 +477,19 @@ function review(text) {
     card.append(drop);
     return card;
   }));
-  $('review').hidden = false;
-  $('review').scrollIntoView();
+  await show('review');
 }
 
+let before = 'today';
 $('open-add').addEventListener('click', () => {
-  $('settings').hidden = true;
-  $('review').hidden = true;
+  before = view;
   $('paste-note').textContent = '';
-  $('add').hidden = false;
-  scrollTo(0, 0);
+  guard(show)('add');
   $('add-text').focus();
 });
-$('add-go').addEventListener('click', () => review($('add-text').value));
-$('add-cancel').addEventListener('click', () => { $('add').hidden = true; });
+$('add-go').addEventListener('click', guard(() => review($('add-text').value)));
+$('add-cancel').addEventListener('click', guard(() => show(before)));
+$('cancel').addEventListener('click', guard(() => show('add')));
 $('paste').addEventListener('click', async () => {
   $('paste-note').textContent = '「ペースト」と出たら、それを押してください。';
   try {
@@ -180,25 +499,23 @@ $('paste').addEventListener('click', async () => {
     $('paste-note').textContent = '読めませんでした。もう一度押して、出てきた「ペースト」を押すか、上の欄を長押しして貼り付けてください。';
   }
 });
-$('cancel').addEventListener('click', () => { draft = []; $('review').hidden = true; $('add').hidden = false; });
 $('save').addEventListener('click', guard(async () => {
   const items = draft.filter(d => d.title.trim());
   await store('readwrite', s => {
-    for (const { kind, area, title, due, time } of items) {
-      s.put({ id: crypto.randomUUID(), kind, area, title: title.trim(), due, time, done: false, createdAt: Date.now() });
-    }
+    items.forEach(({ kind, area: a, title, due, time }, n) => {
+      s.put({ id: crypto.randomUUID(), kind, area: a, title: title.trim(), due, time, done: false, createdAt: Date.now() + n });
+    });
   });
+  for (const d of items) await remember(d.heard, d.title.trim());
   draft = [];
   $('add-text').value = '';
-  $('review').hidden = true;
-  await render();
-  await checks();
+  await show(before);
   toast(`${items.length}件を保存しました`);
 }));
 
 // ---- 設定と確認 ----
 function showNet() {
-  $('net').textContent = navigator.onLine ? '通信あり' : '通信なしで動作中';
+  $('net').textContent = navigator.onLine ? '' : '通信なしで動作中';
 }
 
 async function checks() {
@@ -206,28 +523,42 @@ async function checks() {
   const ready = Boolean(navigator.serviceWorker && navigator.serviceWorker.controller);
   const kept = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : false;
   const count = await store('readonly', s => s.count());
+  const last = localStorage.getItem('lastBackup');
   const rows = [
+    ['最後の控え', last ? shortDate(last) : 'まだありません'],
+    ['保存している件数', `${count}件`],
+    ['辞書の言葉', `${await store('readonly', s => s.count(), 'words')}語`],
     ['ホーム画面から起動', standalone ? 'はい' : 'いいえ（Safariで開いています）'],
     ['通信なしで開く準備', ready ? 'できています' : 'まだです。一度閉じて開き直してください'],
     ['データを消えにくくする設定', kept ? '有効' : '未許可'],
-    ['保存している件数', `${count}件`],
   ];
   $('checks').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })]));
 }
 
+for (const b of document.querySelectorAll('[data-view]')) {
+  b.addEventListener('click', guard(() => show(b.dataset.view)));
+}
 $('prompt').value = PROMPT;
-$('open-settings').addEventListener('click', guard(async () => {
-  await checks();
-  $('settings').hidden = !$('settings').hidden;
-  if (!$('settings').hidden) $('settings').scrollIntoView();
-}));
 $('copy-prompt').addEventListener('click', guard(async () => {
   await navigator.clipboard.writeText(PROMPT);
   toast('作り方の文をコピーしました');
 }));
-$('sample').addEventListener('click', () => review(SAMPLE));
+$('sample').addEventListener('click', guard(() => { before = 'today'; return review(SAMPLE); }));
 
 // ---- 控え ----
+// 最後の控えから7日たったら、「今日」に知らせを出す。
+function backupDue(items) {
+  if (!items.length) return false;
+  const last = localStorage.getItem('lastBackup')
+    || Parse.iso(new Date(Math.min(...items.map(i => i.createdAt))));
+  return last <= Parse.iso(Parse.addDays(new Date(), -7));
+}
+
+const backedUp = () => {
+  localStorage.setItem('lastBackup', Parse.iso(new Date()));
+  return render();
+};
+
 // 共有画面はボタンを押した直後にしか開けないため、作成と送信を分ける。
 let backupFile = null;
 $('make').addEventListener('click', guard(async () => {
@@ -235,7 +566,8 @@ $('make').addEventListener('click', guard(async () => {
   if (password.length < 8) return toast('パスワードは8文字以上にしてください');
   if (password !== $('pass2').value) return toast('2つのパスワードが違います');
   const items = await store('readonly', s => s.getAll());
-  const text = await Backup.seal(items, password);
+  const data = { items, words: await allOf('words'), hints: await allOf('hints') };
+  const text = await Backup.seal(data, password);
   backupFile = new File([text], `jibun-${Parse.iso(new Date())}.json`, { type: 'application/json' });
   $('pass').value = $('pass2').value = '';
   $('send').hidden = false;
@@ -246,45 +578,43 @@ $('send').addEventListener('click', guard(async () => {
     try {
       await navigator.share({ files: [backupFile] });
     } catch (e) {
-      if (e.name !== 'AbortError') throw e;
+      if (e.name === 'AbortError') return;
+      throw e;
     }
+    await backedUp();
     return;
   }
   const url = URL.createObjectURL(backupFile);
   el('a', { href: url, download: backupFile.name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
+  await backedUp();
 }));
 $('restore').addEventListener('click', async () => {
   const file = $('file').files[0];
   if (!file) return toast('控えのファイルを選んでください');
   try {
-    const items = await Backup.open(await file.text(), $('file-pass').value);
+    const data = await Backup.open(await file.text(), $('file-pass').value);
+    // 最初の版の控えは、用件の一覧だけが入っている。
+    const { items, words = [], hints = [] } = Array.isArray(data) ? { items: data } : data;
     const have = new Set(await store('readonly', s => s.getAllKeys()));
     const fresh = items.filter(i => !have.has(i.id));
     await store('readwrite', s => { for (const i of fresh) s.put(i); });
+    for (const w of words) await register(w.word, w.wrongs);
+    const haveHints = new Set(await store('readonly', s => s.getAllKeys(), 'hints'));
+    await store('readwrite', s => { for (const h of hints) if (!haveHints.has(h.id)) s.put(h); }, 'hints');
     $('file').value = $('file-pass').value = '';
     await render();
-    await checks();
     toast(`${fresh.length}件を加えました`);
   } catch (e) {
     toast(e.message);
   }
 });
 
-// 2回押したときだけ消す。
-let wipeArmed = false;
-$('wipe').addEventListener('click', guard(async () => {
-  if (!wipeArmed) {
-    wipeArmed = true;
-    $('wipe').textContent = 'もう一度押すとすべて消えます';
-    setTimeout(() => { wipeArmed = false; $('wipe').textContent = 'すべて消す'; }, 4000);
-    return;
-  }
-  await store('readwrite', s => s.clear());
+twice($('wipe'), 'もう一度押すとすべて消えます', async () => {
+  for (const name of ['items', 'words', 'hints']) await store('readwrite', s => s.clear(), name);
   await render();
-  await checks();
   toast('すべて消しました');
-}));
+});
 
 // ---- 起動 ----
 addEventListener('online', showNet);
@@ -292,7 +622,7 @@ addEventListener('offline', showNet);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { showNet(); guard(render)(); } });
 showNet();
 guard(async () => {
-  await render();
+  await show('today');
   if ('serviceWorker' in navigator) await navigator.serviceWorker.register('sw.js');
   if (navigator.storage && navigator.storage.persist) await navigator.storage.persist();
 })();

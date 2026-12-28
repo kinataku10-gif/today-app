@@ -1,8 +1,8 @@
 'use strict';
 
 // ファイルを変えたら VERSION も変える。
-const VERSION = 'proto-3';
-const FILES = ['./', 'index.html', 'style.css', 'parse.js', 'backup.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const VERSION = 'app-5';
+const FILES = ['./', 'index.html', 'style.css', 'parse.js', 'words.js', 'backup.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION)
