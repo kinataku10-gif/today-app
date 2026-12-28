@@ -56,7 +56,10 @@
       <button id="add-cancel" class="quiet" type="button">やめる</button>
       <button id="add-go" class="main" type="button">用件に分ける</button>
     </div>
-    <button id="paste" class="quiet" type="button">ショートカットの結果を貼り付ける</button>
+    <div class="row">
+      <button id="ai-go" type="button">iPhoneのAIで直して分ける</button>
+      <button id="paste" type="button">結果を貼り付ける</button>
+    </div>
     <p id="paste-note" class="warn" role="status"></p>
   </section>
 
@@ -75,10 +78,30 @@
     <button data-view="settings" class="quiet" type="button">設定に戻る</button>
   </section>
 
+  <section id="ai" hidden>
+    <h2>iPhoneのAIの準備</h2>
+    <p class="hint">最初に1回だけ行います。このアプリの中ではなく、iPhoneに最初から入っている別のアプリ「ショートカット」で作ります。</p>
+    <ol class="steps">
+      <li>作り方の文をコピーします。<button id="ai-copy" type="button">作り方の文をコピー</button></li>
+      <li>「ショートカット」アプリを開きます。開いたら「ショートカットを説明」の欄に貼り付けて、「↑」を押します。
+        <a class="button" href="shortcuts://create-shortcut">ショートカットアプリを開く</a>
+        <span class="hint">開かないときは、ホーム画面で「ショートカット」を探して開き、「＋」を押します。</span></li>
+      <li>できたものを2か所だけ確かめます。
+        <ul>
+          <li>名前が「用件の整理」</li>
+          <li>「モデルを使用」のモデルが「オンデバイス」（On-Deviceと出ることもあります）</li>
+        </ul>
+        <span class="hint">「クラウド」や「ChatGPT」だと、話した内容がiPhoneの外に出ます。必ず「オンデバイス」に変えてください。</span></li>
+      <li>このアプリに戻り、架空の文で試します。終わったらこのアプリに戻り、「結果を貼り付ける」を押します。<button id="ai-try" class="main" type="button">架空の文で試す</button></li>
+    </ol>
+    <details><summary>作り方の文を見る</summary><p id="ai-recipe" class="hint"></p></details>
+    <button data-view="settings" class="quiet" type="button">設定に戻る</button>
+  </section>
+
   <section id="settings" hidden>
     <h2>設定と控え</h2>
     <dl id="checks"></dl>
-    <div class="row"><button data-view="words" type="button">言葉の辞書を開く</button></div>
+    <div class="row"><button data-view="words" type="button">言葉の辞書を開く</button><button data-view="ai" type="button">iPhoneのAIの準備</button></div>
     <h3>控えを作る</h3>
     <p class="hint">パスワードで暗号化したファイルを作ります。アプリの置き場所を変えるときも、これで移します。パスワードを忘れると開けません。</p>
     <label for="pass">パスワード（8文字以上）</label>
@@ -96,19 +119,6 @@
     <label for="file-pass">控えのパスワード</label>
     <input id="file-pass" type="password" autocomplete="off">
     <div class="row"><button id="restore" type="button">読み込む</button></div>
-    <h3>iPhoneのAIに整理させる（なくても使えます）</h3>
-    <p class="hint">このアプリの中ではなく、iPhoneに最初から入っている別のアプリ「ショートカット」で作ります。</p>
-    <ol class="hint">
-      <li>下の「作り方の文をコピー」を押す</li>
-      <li>「ショートカットアプリを開く」を押す。開かなければ、ホーム画面から「ショートカット」を開いて「＋」を押す</li>
-      <li>「ショートカットを説明」の欄に貼り付けて送る</li>
-      <li>できあがったら、「モデルを使用」のモデルが「オンデバイス」なのを確かめる</li>
-    </ol>
-    <textarea id="prompt" rows="6" readonly aria-label="ショートカットの作り方の文"></textarea>
-    <div class="row">
-      <button id="copy-prompt" type="button">作り方の文をコピー</button>
-      <a class="button" href="shortcuts://create-shortcut">ショートカットアプリを開く</a>
-    </div>
     <h3>見本とデータの消去</h3>
     <div class="row">
       <button id="sample" type="button">見本を入れる</button>
@@ -117,13 +127,14 @@
   </section>
 </main>
 
-<dialog id="edit" aria-label="用件の編集">
+<dialog id="edit" aria-labelledby="edit-title">
+  <h2 id="edit-title"></h2>
   <div id="edit-form"></div>
   <div class="row">
     <button id="edit-close" class="quiet" type="button">閉じる</button>
     <button id="edit-save" class="main" type="button">保存する</button>
   </div>
-  <div class="row">
+  <div id="edit-more" class="row">
     <button id="edit-today" type="button">今日やる</button>
     <button id="edit-delete" class="danger" type="button">消す</button>
   </div>
@@ -131,7 +142,10 @@
 </dialog>
 
 <p id="toast" role="status"></p>
-<button id="open-add" class="main" type="button">話して追加</button>
+<div id="adders">
+  <button id="open-type" type="button">手で入力</button>
+  <button id="open-add" class="main" type="button">話して追加</button>
+</div>
 <nav aria-label="画面">
   <button data-view="today" type="button">今日</button>
   <button data-view="work" type="button">仕事</button>

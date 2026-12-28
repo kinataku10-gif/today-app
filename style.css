@@ -34,7 +34,6 @@ h3 { font-size: 15px; margin: 24px 0 4px; }
 .late { color: var(--danger); }
 button { font: inherit; min-height: 44px; padding: 8px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
 a.button { display: flex; align-items: center; justify-content: center; text-align: center; min-height: 44px; padding: 8px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); text-decoration: none; }
-ol { padding-left: 1.4em; }
 button.main { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
 button.quiet { background: none; border: 0; color: var(--accent); padding: 8px; }
 button.danger { color: var(--danger); }
@@ -73,7 +72,9 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 nav { position: fixed; inset: auto 0 0; display: flex; padding: 4px 8px calc(env(safe-area-inset-bottom) + 4px); background: var(--card); border-top: 1px solid var(--line); }
 nav button { flex: 1; min-height: 50px; border: 0; background: none; color: var(--quiet); }
 nav button[aria-current] { color: var(--accent); font-weight: 700; }
-#open-add { position: fixed; right: max(16px, calc(50% - 304px)); bottom: calc(env(safe-area-inset-bottom) + 74px); min-height: 54px; padding: 8px 24px; border-radius: 27px; box-shadow: 0 4px 14px rgb(0 0 0 / .25); }
+#adders { position: fixed; right: max(16px, calc(50% - 304px)); bottom: calc(env(safe-area-inset-bottom) + 74px); display: flex; gap: 10px; }
+#adders button { min-height: 54px; padding: 8px 22px; border-radius: 27px; box-shadow: 0 4px 14px rgb(0 0 0 / .25); }
+#edit-title { margin: 4px 0 0; }
 #toast { position: fixed; z-index: 1; inset: auto 16px calc(env(safe-area-inset-bottom) + 140px); margin: 0 auto; max-width: 420px; text-align: center; background: var(--ink); color: var(--bg); border-radius: 10px; padding: 10px 16px; }
 #toast:empty { display: none; }
 .ask { margin: 0; font-weight: 600; }
@@ -83,3 +84,13 @@ nav button[aria-current] { color: var(--accent); font-weight: 700; }
 .fix button { font-size: 14px; padding: 6px 12px; }
 .word { align-items: center; }
 .word button { margin-right: 10px; }
+.unsorted { border-bottom: 1px solid var(--line); }
+.unsorted:last-child, .unsorted .item { border-bottom: 0; }
+.sorts { display: flex; gap: 8px; padding: 0 14px 12px; }
+.sorts button { flex: 1; padding: 6px; }
+.steps { padding-left: 1.4em; }
+.steps > li { margin-bottom: 20px; }
+.steps button, .steps a.button { width: 100%; margin-top: 8px; }
+.steps ul { padding-left: 1.2em; margin: 4px 0; }
+.steps .hint { display: block; }
+#ai-recipe { white-space: pre-wrap; }

@@ -1,7 +1,7 @@
 'use strict';
 
 // ファイルを変えたら VERSION も変える。
-const VERSION = 'app-5';
+const VERSION = 'app-6';
 const FILES = ['./', 'index.html', 'style.css', 'parse.js', 'words.js', 'backup.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {

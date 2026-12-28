@@ -2,27 +2,27 @@
 
 const $ = id => document.getElementById(id);
 
-const PROMPT = `次の4つを順に行うショートカットを作ってください。
-1. 「テキストを音声入力」で、日本語で話した内容を受け取る。
-2. 「モデルを使用」で、オンデバイスのモデルに、下の「指示文」と1の結果をつなげて渡す。クラウドやChatGPTは使わない。
-3. モデルの返答を「クリップボードにコピー」する。
-4. モデルの返答を表示する。
+// 純正の「ショートカット」アプリに作るもの。指示はアプリから毎回渡すので、中身は2つの操作だけで済む。
+const AI_NAME = '用件の整理';
+const AI_RECIPE = `ショートカットの名前は「${AI_NAME}」。
+1. ショートカットの入力として受け取ったテキストを、「モデルを使用」でオンデバイスのモデルにそのまま渡す。
+2. 返ってきた文章を「クリップボードにコピー」する。
+ほかの操作は入れない。クラウドのモデルやChatGPTは使わない。`;
+const AI_SAMPLE = '架空商事の見積もりを金曜までに出す。来週火曜の15時に法人の内合わせ';
 
-指示文:
-次の「話した内容」を、用件ごとに1行へ分けてください。
+const aiPrompt = (text, words) => `次の「話した内容」は音声入力した文で、誤変換が混じっています。文脈から誤変換を直し、用件ごとに1行へ分けてください。
 各行は「種類|区分|内容|期限」の形だけで書き、説明や前置きは書かないでください。
 種類は、タスク、予定、長期、メモのどれか。
-区分は、本業、法人、個人、不明のどれか。
+区分は、本業、法人、個人、不明のどれか。話に出ていなければ「不明」。
 期限は、話に出た言い方をそのまま書く。日付の計算はしない。なければ「なし」。
-音声入力の誤変換と思われる言葉は、文脈から直す。人や会社の名前は変えない。
 話していないことは足さないでください。
-
+${words.length ? `よく使う正しい言葉: ${words.slice(0, 50).map(w => w.word).join('、')}\n` : ''}
 例
-話した内容: 法人の請求書を金曜までに送る。来週火曜の15時に本業の打ち合わせ。
+話した内容: 法人の精求書を金曜までに送る。来週火曜の15時に本業の打ち合わせ。
 タスク|法人|請求書を送る|金曜まで
 予定|本業|打ち合わせ|来週火曜の15時
 
-話した内容: （ここに1の結果を入れる）`;
+話した内容: ${text}`;
 
 const SAMPLE = `タスク|本業|A案件の見積もりを出す|今日中
 予定|本業|B案件の打ち合わせ|明日の15時
@@ -99,7 +99,7 @@ const allItems = async () => (await store('readonly', s => s.getAll()))
     || a.createdAt - b.createdAt);
 
 // ---- 画面の切り替え ----
-const VIEWS = ['today', 'work', 'own', 'settings', 'words', 'add', 'review'];
+const VIEWS = ['today', 'work', 'own', 'settings', 'words', 'ai', 'add', 'review'];
 let view = 'today';
 let area = '本業';
 
@@ -110,7 +110,7 @@ async function show(name) {
     if (b.dataset.view === name && b.closest('nav')) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   }
-  $('open-add').hidden = ['add', 'review', 'settings', 'words'].includes(name);
+  $('adders').hidden = ['add', 'review', 'settings', 'words', 'ai'].includes(name);
   scrollTo(0, 0);
   await render();
 }
@@ -122,7 +122,7 @@ function group(name, nodes, empty) {
     ...(nodes.length ? [el('div', { className: 'list' }, ...nodes)] : [el('p', { className: 'hint', textContent: empty })]))];
 }
 
-function line({ title, meta, late, done, check, open }) {
+function line({ title, meta, late, done, check, open, sort }) {
   const text = el('button', { type: 'button', className: 'body' }, el('span', { className: 'title', textContent: title }));
   if (meta) text.append(el('span', { className: late ? 'meta late' : 'meta', textContent: meta }));
   text.addEventListener('click', open);
@@ -133,8 +133,16 @@ function line({ title, meta, late, done, check, open }) {
     node.append(el('label', { className: 'tick' }, box));
   }
   node.append(text);
-  return node;
+  if (!sort) return node;
+  // 区分なしの用件は、一覧から1回押すだけで振り分けられるようにする。
+  return el('div', { className: 'unsorted' }, node, el('div', { className: 'sorts' }, ...Parse.AREAS.map(a => {
+    const b = el('button', { type: 'button', textContent: a, ariaLabel: `${title}を${a}にする` });
+    b.addEventListener('click', guard(() => sort(a)));
+    return b;
+  })));
 }
+
+const sorter = item => async a => { await put({ ...item, area: a }); await render(); toast(`${a}にしました`); };
 
 function row(item, { showArea = false } = {}) {
   const today = Parse.iso(new Date());
@@ -155,13 +163,15 @@ function row(item, { showArea = false } = {}) {
       await render();
     },
     open: () => edit(item),
+    sort: !showArea && !item.area && !item.done && sorter(item),
   });
 }
 
 // 長期の仕事は「次の一歩」を1つだけ出す。終えたら次を決めてもらう。
 function stepRow(item, { showArea = false } = {}) {
   const place = [showArea && (item.area || '区分なし'), item.title].filter(Boolean).join('・');
-  if (!item.next) return line({ title: '次の一歩を決める', meta: place, open: () => edit(item, 'next') });
+  const sort = !showArea && !item.area && sorter(item);
+  if (!item.next) return line({ title: '次の一歩を決める', meta: place, open: () => edit(item, 'next'), sort });
   return line({
     title: item.next,
     meta: place,
@@ -171,6 +181,7 @@ function stepRow(item, { showArea = false } = {}) {
       toast('終わりました。次の一歩を決めてください');
     },
     open: () => edit(item, 'next'),
+    sort,
   });
 }
 
@@ -202,6 +213,12 @@ async function renderToday(items) {
     ...group('期限が近いプライベート', near.map(i => row(i))),
     ...group('長期の仕事の次の一歩', long.map(i => stepRow(i, { showArea: true }))),
   ];
+  const unsorted = items.filter(i => !i.area && !i.done).length;
+  if (unsorted) {
+    const sort = el('button', { type: 'button', className: 'quiet', textContent: `区分を決めていない用件が${unsorted}件あります` });
+    sort.addEventListener('click', guard(() => { area = ''; return show('work'); }));
+    nodes.push(sort);
+  }
   if (later) {
     const more = el('button', { type: 'button', className: 'quiet', textContent: `7日以内の仕事があと${later}件あります` });
     more.addEventListener('click', guard(() => show('work')));
@@ -229,7 +246,7 @@ function renderArea(target, items) {
     ...group('長期', longs.map(i => stepRow(i))),
     ...group('メモ', items.filter(i => isMemo(i)).map(i => row(i))),
   ];
-  if (!nodes.length) nodes.push(el('p', { className: 'hint empty', textContent: 'まだありません。「話して追加」から入れてください。' }));
+  if (!nodes.length) nodes.push(el('p', { className: 'hint empty', textContent: 'まだありません。下の「手で入力」か「話して追加」から入れてください。' }));
   if (finished.length) {
     nodes.push(el('details', {}, el('summary', { textContent: `終わったもの（${finished.length}件）` }),
       el('div', { className: 'list' }, ...finished.map(i => row(i)))));
@@ -238,9 +255,10 @@ function renderArea(target, items) {
 }
 
 function renderWork(items) {
-  const none = items.filter(i => !i.area && !i.done).length;
-  if (!none && !area) area = '本業';
-  const tabs = [['本業', '本業'], ['法人', '法人'], ...(none ? [['', `区分なし ${none}`]] : [])];
+  const free = items.filter(i => !i.area);
+  const none = free.filter(i => !i.done).length;
+  if (!free.length && !area) area = '本業';
+  const tabs = [['本業', '本業'], ['法人', '法人'], ...(free.length ? [['', none ? `区分なし ${none}` : '区分なし']] : [])];
   $('areas').replaceChildren(...tabs.map(([value, name]) => {
     const b = el('button', { type: 'button', textContent: name, ariaPressed: String(area === value) });
     b.addEventListener('click', guard(async () => { area = value; await render(); }));
@@ -310,6 +328,7 @@ function twice(button, asking, run) {
 // ---- 1件の編集 ----
 let editing;
 function edit(item, focus) {
+  const isNew = !item.createdAt;
   editing = { ...item };
   const next = input('次の一歩', 'text', item.next || '', v => { editing.next = v; });
   const showNext = () => { next.hidden = !isLong(editing); };
@@ -324,19 +343,34 @@ function edit(item, focus) {
       ...item.steps.slice().reverse().map(s => el('p', { className: 'hint', textContent: `${shortDate(s.on)} ${s.text}` }))));
   }
   $('edit-form').replaceChildren(form);
-  $('edit-finish').hidden = !isLong(item) || item.done;
+  $('edit-title').textContent = isNew ? '用件を追加' : '用件を直す';
+  $('edit-more').hidden = isNew;
+  $('edit-finish').hidden = isNew || !isLong(item) || item.done;
   $('edit').showModal();
   if (focus === 'next') next.querySelector('input').focus();
+  if (isNew) form.querySelector('input').focus();
 }
+
+// 開いている画面に合わせて、区分と日付の初めの値を入れておく。
+$('open-type').addEventListener('click', () => edit({
+  id: crypto.randomUUID(),
+  kind: 'タスク',
+  area: { work: area, own: '個人' }[view] || '',
+  title: '',
+  due: view === 'today' ? Parse.iso(new Date()) : '',
+  time: '',
+  done: false,
+}));
 
 const closeEdit = guard(async () => { $('edit').close(); await render(); });
 $('edit-close').addEventListener('click', closeEdit);
 $('edit-save').addEventListener('click', guard(async () => {
   if (!editing.title.trim()) return toast('内容を入れてください');
   const old = await store('readonly', s => s.get(editing.id));
-  await put({ ...editing, title: editing.title.trim() });
+  await put({ createdAt: Date.now(), ...editing, title: editing.title.trim() });
   if (old) await remember(old.title, editing.title.trim());
   await closeEdit();
+  toast(old ? '直しました' : '追加しました');
 }));
 $('edit-today').addEventListener('click', guard(async () => {
   await put({ ...editing, due: Parse.iso(new Date()) });
@@ -490,14 +524,55 @@ $('open-add').addEventListener('click', () => {
 $('add-go').addEventListener('click', guard(() => review($('add-text').value)));
 $('add-cancel').addEventListener('click', guard(() => show(before)));
 $('cancel').addEventListener('click', guard(() => show('add')));
+
+// ---- iPhoneのAIで整理 ----
+let waiting = false;
+function launch(url) {
+  location.href = url;
+}
+
+async function askAi(text) {
+  const prompt = aiPrompt(text.trim(), await allOf('words'));
+  waiting = true;
+  launch(`shortcuts://run-shortcut?name=${encodeURIComponent(AI_NAME)}&input=text&text=${encodeURIComponent(prompt)}`);
+  $('paste-note').textContent = '整理が終わったら、この画面に戻って「結果を貼り付ける」を押してください。';
+}
+
+$('ai-go').addEventListener('click', guard(async () => {
+  if (!$('add-text').value.trim()) return toast('先に話した内容を入れてください');
+  if (!localStorage.getItem('aiReady')) return show('ai');
+  await askAi($('add-text').value);
+}));
+$('ai-try').addEventListener('click', guard(async () => {
+  before = 'today';
+  $('add-text').value = AI_SAMPLE;
+  await show('add');
+  await askAi(AI_SAMPLE);
+}));
+$('ai-copy').addEventListener('click', guard(async () => {
+  await navigator.clipboard.writeText(AI_RECIPE);
+  toast('コピーしました');
+}));
+$('ai-recipe').textContent = AI_RECIPE;
+
+// 話した文は欄に残したまま結果だけを確認画面へ送るので、失敗しても話し直さなくてよい。
 $('paste').addEventListener('click', async () => {
   $('paste-note').textContent = '「ペースト」と出たら、それを押してください。';
+  let text;
   try {
-    $('add-text').value = await navigator.clipboard.readText();
-    $('paste-note').textContent = $('add-text').value ? '' : 'コピーされた文字がありませんでした。';
+    text = await navigator.clipboard.readText();
   } catch {
     $('paste-note').textContent = '読めませんでした。もう一度押して、出てきた「ペースト」を押すか、上の欄を長押しして貼り付けてください。';
+    return;
   }
+  if (!/[|｜]/.test(text) || text.startsWith('次の「話した内容」')) {
+    $('paste-note').textContent = '整理した結果が見つかりませんでした。ショートカットが終わってから、もう一度押してください。';
+    return;
+  }
+  $('paste-note').textContent = '';
+  if (waiting) localStorage.setItem('aiReady', '1');
+  waiting = false;
+  guard(review)(text);
 });
 $('save').addEventListener('click', guard(async () => {
   const items = draft.filter(d => d.title.trim());
@@ -538,11 +613,6 @@ async function checks() {
 for (const b of document.querySelectorAll('[data-view]')) {
   b.addEventListener('click', guard(() => show(b.dataset.view)));
 }
-$('prompt').value = PROMPT;
-$('copy-prompt').addEventListener('click', guard(async () => {
-  await navigator.clipboard.writeText(PROMPT);
-  toast('作り方の文をコピーしました');
-}));
 $('sample').addEventListener('click', guard(() => { before = 'today'; return review(SAMPLE); }));
 
 // ---- 控え ----
