@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)">
@@ -13,12 +13,18 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
 <link rel="stylesheet" href="style.css">
+<script src="update.js"></script>
 </head>
 <body>
 <header>
   <h1 id="date"></h1>
   <p id="net" role="status"></p>
 </header>
+
+<div id="update-note" class="card" hidden>
+  <p class="hint">新しい版があります。入力が終わったら切り替えてください。</p>
+  <button id="update-go" class="wide" type="button">新しい版に切り替える</button>
+</div>
 
 <main>
   <div id="today">
@@ -123,6 +129,7 @@
     <h2>設定と控え</h2>
     <dl id="checks"></dl>
     <div class="row"><button data-view="words" type="button">言葉の辞書を開く</button><button data-view="ai" type="button">iPhoneのAIの準備</button></div>
+    <button id="update-check" class="wide" type="button">新しい版を確かめる</button>
     <button id="corp-edit" class="wide" type="button">法人の決算月と税の扱い</button>
     <h3>控えを作る</h3>
     <p class="hint">パスワードで暗号化したファイルを作ります。アプリの置き場所を変えるときも、これで移します。パスワードを忘れると開けません。</p>
@@ -148,6 +155,7 @@
     </div>
   </section>
 </main>
+<footer id="version">版 8</footer>
 
 <dialog id="edit" aria-labelledby="edit-title">
   <h2 id="edit-title"></h2>

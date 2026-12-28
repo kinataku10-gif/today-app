@@ -54,6 +54,8 @@ const opened = new Promise((resolve, reject) => {
     resolve(req.result);
   };
   req.onerror = () => reject(req.error);
+  // 前の版の画面が別に開いていると、保存場所の更新が待たされる。
+  req.onblocked = () => toast('ほかに開いているこのアプリの画面を閉じてください');
 });
 
 async function store(mode, run, name = 'items') {
@@ -124,7 +126,13 @@ async function show(name) {
   }
   scrollTo(0, 0);
   await render();
+  Update.apply();
 }
+
+// 入力の途中や控えの作成中は、新しい版への切り替えを待つ。
+Update.busyWhen(() => ['add', 'review', 'words', 'settings'].includes(view)
+  || Boolean(document.querySelector('dialog[open]') || $('add-text').value.trim() || $('memo').value.trim()));
+for (const d of document.querySelectorAll('dialog')) d.addEventListener('close', () => Update.apply());
 
 // ---- 一覧の部品 ----
 function group(name, nodes, empty) {
@@ -277,10 +285,9 @@ async function renderWork(items) {
     b.addEventListener('click', guard(async () => { area = value; await render(); }));
     return b;
   }));
-  $('parts').hidden = !area;
   $('parts').replaceChildren(...['用件', '案件', '数字'].map(name => {
-    const b = el('button', { type: 'button', textContent: name, ariaPressed: String(part === name) });
-    b.addEventListener('click', guard(async () => { part = name; await render(); }));
+    const b = el('button', { type: 'button', textContent: name, ariaPressed: String((area ? part : '用件') === name) });
+    b.addEventListener('click', guard(async () => { part = name; if (name !== '用件') area = area || '本業'; await render(); }));
     return b;
   }));
   if (area && part === '案件') return renderProjects($('work-list'));
@@ -675,6 +682,13 @@ async function checks() {
 for (const b of document.querySelectorAll('[data-view]')) {
   b.addEventListener('click', guard(() => show(b.dataset.view)));
 }
+$('update-check').addEventListener('click', async () => {
+  try {
+    toast(await Update.check() ? '新しい版を準備しています' : `最新です（${$('version').textContent}）`);
+  } catch {
+    toast('確かめられませんでした。通信できるときに押してください');
+  }
+});
 $('sample').addEventListener('click', guard(() => { before = 'today'; return review(SAMPLE); }));
 
 // ---- 控え ----
@@ -761,6 +775,5 @@ showNet();
 // 案件と数字の部分（work.js）まで読み終えてから始める。
 addEventListener('DOMContentLoaded', guard(async () => {
   await show('today');
-  if ('serviceWorker' in navigator) await navigator.serviceWorker.register('sw.js');
   if (navigator.storage && navigator.storage.persist) await navigator.storage.persist();
 }));

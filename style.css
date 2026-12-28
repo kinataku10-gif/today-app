@@ -10,6 +10,8 @@
   }
 }
 * { box-sizing: border-box; }
+/* ピンチとダブルタップでの拡大を止め、指での移動だけを残す。入力欄の文字は、押したときに拡大されない16px以上にする。 */
+html { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 [hidden] { display: none !important; }
 body {
   margin: 0 auto; max-width: 640px; background: var(--bg); color: var(--ink);
@@ -122,3 +124,5 @@ tr > :first-child { position: sticky; left: 0; background: var(--card); text-ali
 thead th { color: var(--quiet); }
 .strong > * { font-weight: 700; }
 tbody tr:last-child > * { border-bottom: 0; }
+#version { margin-top: 32px; text-align: center; color: var(--quiet); font-size: 13px; }
+#update-note { margin-top: 12px; border-color: var(--accent); }
