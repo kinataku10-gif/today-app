@@ -31,9 +31,14 @@ const SAMPLE = `タスク|本業|A案件の見積もりを出す|今日中
 長期|本業|D案件の立ち上げ|なし
 メモ|法人|C案件は次回に価格の話をする|なし`;
 
+const RECORDS = ['projects', 'goals', 'money'];
+// 控えに入れて、「すべて消す」で消すもの。settings には法人の決算月などが入る。
+const KEPT = [...RECORDS, 'settings'];
+const WORK_AREAS = ['本業', '法人'];
+
 // ---- 保存（iPhoneの中のIndexedDBだけを使う） ----
 const opened = new Promise((resolve, reject) => {
-  const req = indexedDB.open('jibun-proto', 2);
+  const req = indexedDB.open('jibun-proto', 3);
   req.onupgradeneeded = e => {
     if (e.oldVersion < 1) req.result.createObjectStore('items', { keyPath: 'id' });
     // words: 辞書。hints: 登録の候補と、「出さない」にしたもの。
@@ -41,6 +46,8 @@ const opened = new Promise((resolve, reject) => {
       req.result.createObjectStore('words', { keyPath: 'word' });
       req.result.createObjectStore('hints', { keyPath: 'id' });
     }
+    // projects: 案件。goals: 目標の数字。money: 法人の売上と経費。settings: 法人の決算月など。
+    if (e.oldVersion < 3) for (const name of KEPT) req.result.createObjectStore(name, { keyPath: 'id' });
   };
   req.onsuccess = () => {
     req.result.onversionchange = () => req.result.close();
@@ -99,18 +106,22 @@ const allItems = async () => (await store('readonly', s => s.getAll()))
     || a.createdAt - b.createdAt);
 
 // ---- 画面の切り替え ----
-const VIEWS = ['today', 'work', 'own', 'settings', 'words', 'ai', 'add', 'review'];
+const VIEWS = ['today', 'work', 'project', 'report', 'own', 'settings', 'words', 'ai', 'add', 'review'];
 let view = 'today';
 let area = '本業';
+let part = '用件';
+let projects = [];
+let corp = null; // 法人の決算月、税の扱い、設立日
+const projectOf = item => projects.find(p => p.id === item.project);
 
 async function show(name) {
   view = name;
+  const tab = ['project', 'report'].includes(name) ? 'work' : name;
   for (const v of VIEWS) $(v).hidden = v !== name;
   for (const b of document.querySelectorAll('[data-view]')) {
-    if (b.dataset.view === name && b.closest('nav')) b.setAttribute('aria-current', 'page');
+    if (b.dataset.view === tab && b.closest('nav')) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   }
-  $('adders').hidden = ['add', 'review', 'settings', 'words', 'ai'].includes(name);
   scrollTo(0, 0);
   await render();
 }
@@ -153,6 +164,7 @@ function row(item, { showArea = false } = {}) {
     done: item.done,
     meta: [
       showArea && (item.area || '区分なし'),
+      view !== 'project' && projectOf(item)?.name,
       item.kind === '予定' && '予定',
       item.due && item.due !== today && shortDate(item.due),
       item.time,
@@ -169,7 +181,7 @@ function row(item, { showArea = false } = {}) {
 
 // 長期の仕事は「次の一歩」を1つだけ出す。終えたら次を決めてもらう。
 function stepRow(item, { showArea = false } = {}) {
-  const place = [showArea && (item.area || '区分なし'), item.title].filter(Boolean).join('・');
+  const place = [showArea && (item.area || '区分なし'), view !== 'project' && projectOf(item)?.name, item.title].filter(Boolean).join('・');
   const sort = !showArea && !item.area && sorter(item);
   if (!item.next) return line({ title: '次の一歩を決める', meta: place, open: () => edit(item, 'next'), sort });
   return line({
@@ -210,6 +222,7 @@ async function renderToday(items) {
   const nodes = [
     ...group('予定', [...missed, ...events].map(i => row(i, { showArea: true }))),
     ...group('今日の仕事', work.map(i => row(i, { showArea: true })), '今日が期限の仕事はありません。'),
+    ...group('期限が近い案件', projects.filter(p => !closed(p) && p.due && p.due <= soon).map(p => projectRow(p, { showArea: true }))),
     ...group('期限が近いプライベート', near.map(i => row(i))),
     ...group('長期の仕事の次の一歩', long.map(i => stepRow(i, { showArea: true }))),
   ];
@@ -221,11 +234,11 @@ async function renderToday(items) {
   }
   if (later) {
     const more = el('button', { type: 'button', className: 'quiet', textContent: `7日以内の仕事があと${later}件あります` });
-    more.addEventListener('click', guard(() => show('work')));
+    more.addEventListener('click', guard(() => { part = '用件'; return show('work'); }));
     nodes.push(more);
   }
   $('today-list').replaceChildren(...nodes);
-  $('backup-note').hidden = !backupDue(items);
+  $('backup-note').hidden = !backupDue([...items, ...(await Promise.all(RECORDS.map(allOf))).flat()]);
   const [first] = await suggestions(items);
   $('today-hint').replaceChildren(...(first ? [hintCard(first)] : []));
 }
@@ -254,7 +267,7 @@ function renderArea(target, items) {
   target.replaceChildren(...nodes);
 }
 
-function renderWork(items) {
+async function renderWork(items) {
   const free = items.filter(i => !i.area);
   const none = free.filter(i => !i.done).length;
   if (!free.length && !area) area = '本業';
@@ -264,18 +277,39 @@ function renderWork(items) {
     b.addEventListener('click', guard(async () => { area = value; await render(); }));
     return b;
   }));
+  $('parts').hidden = !area;
+  $('parts').replaceChildren(...['用件', '案件', '数字'].map(name => {
+    const b = el('button', { type: 'button', textContent: name, ariaPressed: String(part === name) });
+    b.addEventListener('click', guard(async () => { part = name; await render(); }));
+    return b;
+  }));
+  if (area && part === '案件') return renderProjects($('work-list'));
+  if (area && part === '数字') return renderNumbers($('work-list'));
   renderArea($('work-list'), items.filter(i => (i.area || '') === area));
+}
+
+// 開いている画面に合わせて、手で入力するボタンの役割を変える。
+function setAdders() {
+  $('adders').hidden = ['report', 'add', 'review', 'settings', 'words', 'ai'].includes(view);
+  const inWork = view === 'work' && area ? part : '用件';
+  $('open-type').hidden = inWork === '数字';
+  $('open-type').textContent = inWork === '案件' ? '案件を追加' : view === 'project' ? '用件を追加' : '手で入力';
 }
 
 async function render() {
   const now = new Date();
+  projects = (await allOf('projects')).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.createdAt - b.createdAt);
   $('date').textContent = `${now.getMonth() + 1}月${now.getDate()}日（${WEEK[now.getDay()]}）`;
   const items = await allItems();
+  corp = await store('readonly', s => s.get('corp'), 'settings') || null;
   if (view === 'today') await renderToday(items);
-  if (view === 'work') renderWork(items);
+  if (view === 'work') await renderWork(items);
+  if (view === 'project') await renderProject(items);
+  if (view === 'report') await renderReport();
   if (view === 'own') renderArea($('own-list'), items.filter(i => i.area === '個人'));
   if (view === 'settings') await checks();
   if (view === 'words') await renderWords(items);
+  setAdders();
 }
 
 // ---- 入力欄 ----
@@ -298,11 +332,22 @@ function input(name, type, value, onChange) {
 }
 
 function fields(d) {
+  const kind = select('種類', Parse.KINDS.map(k => [k, k]), d.kind, v => { d.kind = v; });
+  const place = select('区分', [['', '区分なし'], ...Parse.AREAS.map(a => [a, a])], d.area, v => {
+    d.area = v;
+    if (d.project && projectOf(d)?.area !== v) d.project = link.querySelector('select').value = '';
+  });
+  const choices = projects.filter(p => !closed(p) || p.id === d.project);
+  const link = select('案件', [['', '案件なし'], ...choices.map(p => [p.id, `${p.name}（${p.area}）`])], projectOf(d) ? d.project : '', v => {
+    d.project = v;
+    if (v) d.area = place.querySelector('select').value = projectOf(d).area;
+  });
+  link.hidden = !choices.length;
+  link.classList.add('both');
   return [
     input('内容', 'text', d.title, v => { d.title = v; }),
     el('div', { className: 'fields' },
-      select('種類', Parse.KINDS.map(k => [k, k]), d.kind, v => { d.kind = v; }),
-      select('区分', [['', '区分なし'], ...Parse.AREAS.map(a => [a, a])], d.area, v => { d.area = v; }),
+      kind, place, link,
       input('日付', 'date', d.due, v => { d.due = v; }),
       input('時刻', 'time', d.time, v => { d.time = v; })),
   ];
@@ -352,15 +397,20 @@ function edit(item, focus) {
 }
 
 // 開いている画面に合わせて、区分と日付の初めの値を入れておく。
-$('open-type').addEventListener('click', () => edit({
-  id: crypto.randomUUID(),
-  kind: 'タスク',
-  area: { work: area, own: '個人' }[view] || '',
-  title: '',
-  due: view === 'today' ? Parse.iso(new Date()) : '',
-  time: '',
-  done: false,
-}));
+$('open-type').addEventListener('click', () => {
+  if (view === 'work' && area && part === '案件') return newProject();
+  const project = view === 'project' ? projectOf({ project: projectId }) : null;
+  edit({
+    id: crypto.randomUUID(),
+    kind: 'タスク',
+    area: project ? project.area : { work: area, own: '個人' }[view] || '',
+    project: project ? project.id : '',
+    title: '',
+    due: view === 'today' ? Parse.iso(new Date()) : '',
+    time: '',
+    done: false,
+  });
+});
 
 const closeEdit = guard(async () => { $('edit').close(); await render(); });
 $('edit-close').addEventListener('click', closeEdit);
@@ -406,8 +456,16 @@ async function remember(beforeText, afterText) {
   }
 }
 
+// 案件の名前も、登録した言葉と同じように誤変換の手がかりに使う。
+async function vocabulary() {
+  const words = await allOf('words');
+  const names = new Set(projects.filter(p => !closed(p) && p.name.length > 1).map(p => p.name));
+  for (const w of words) names.delete(w.word);
+  return [...words, ...[...names].map(word => ({ word, wrongs: [] }))];
+}
+
 async function suggestions(items) {
-  const [words, hints] = await Promise.all([allOf('words'), allOf('hints')]);
+  const [words, hints] = await Promise.all([vocabulary(), allOf('hints')]);
   const known = new Set([...words.flatMap(w => [w.word, ...w.wrongs]), ...hints.filter(h => h.hidden).map(h => h.id)]);
   return [
     ...hints.filter(h => !h.hidden && h.from),
@@ -488,11 +546,14 @@ function wordNotes(d, title) {
 }
 
 async function review(text) {
-  const words = await allOf('words');
+  const words = await vocabulary();
+  const here = before === 'project' ? projectOf({ project: projectId }) : null;
   draft = Parse.split(text).map(raw => {
     const fixed = Words.apply(raw, words);
     const d = Parse.one(fixed.text);
-    return { ...d, heard: d.title, marks: fixed.marks, like: Words.similar(d.title, words) };
+    const project = findProject(d) || (here && (!d.area || d.area === here.area) ? here : null);
+    if (project) d.area = project.area;
+    return { ...d, project: project ? project.id : '', heard: d.title, marks: fixed.marks, like: Words.similar(d.title, words) };
   });
   if (!draft.length) return toast('文字が入っていません');
   $('review-list').replaceChildren(...draft.map(d => {
@@ -532,7 +593,7 @@ function launch(url) {
 }
 
 async function askAi(text) {
-  const prompt = aiPrompt(text.trim(), await allOf('words'));
+  const prompt = aiPrompt(text.trim(), await vocabulary());
   waiting = true;
   launch(`shortcuts://run-shortcut?name=${encodeURIComponent(AI_NAME)}&input=text&text=${encodeURIComponent(prompt)}`);
   $('paste-note').textContent = '整理が終わったら、この画面に戻って「結果を貼り付ける」を押してください。';
@@ -577,8 +638,8 @@ $('paste').addEventListener('click', async () => {
 $('save').addEventListener('click', guard(async () => {
   const items = draft.filter(d => d.title.trim());
   await store('readwrite', s => {
-    items.forEach(({ kind, area: a, title, due, time }, n) => {
-      s.put({ id: crypto.randomUUID(), kind, area: a, title: title.trim(), due, time, done: false, createdAt: Date.now() + n });
+    items.forEach(({ kind, area: a, project, title, due, time }, n) => {
+      s.put({ id: crypto.randomUUID(), kind, area: a, project, title: title.trim(), due, time, done: false, createdAt: Date.now() + n });
     });
   });
   for (const d of items) await remember(d.heard, d.title.trim());
@@ -597,11 +658,12 @@ async function checks() {
   const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
   const ready = Boolean(navigator.serviceWorker && navigator.serviceWorker.controller);
   const kept = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : false;
-  const count = await store('readonly', s => s.count());
+  const counts = await Promise.all(['items', ...RECORDS].map(name => store('readonly', s => s.count(), name)));
   const last = localStorage.getItem('lastBackup');
   const rows = [
     ['最後の控え', last ? shortDate(last) : 'まだありません'],
-    ['保存している件数', `${count}件`],
+    ['保存している用件', `${counts[0]}件`],
+    ['案件・目標・売上と経費', `${counts[1]}件・${counts[2]}件・${counts[3]}件`],
     ['辞書の言葉', `${await store('readonly', s => s.count(), 'words')}語`],
     ['ホーム画面から起動', standalone ? 'はい' : 'いいえ（Safariで開いています）'],
     ['通信なしで開く準備', ready ? 'できています' : 'まだです。一度閉じて開き直してください'],
@@ -637,11 +699,12 @@ $('make').addEventListener('click', guard(async () => {
   if (password !== $('pass2').value) return toast('2つのパスワードが違います');
   const items = await store('readonly', s => s.getAll());
   const data = { items, words: await allOf('words'), hints: await allOf('hints') };
+  for (const name of KEPT) data[name] = await allOf(name);
   const text = await Backup.seal(data, password);
   backupFile = new File([text], `jibun-${Parse.iso(new Date())}.json`, { type: 'application/json' });
   $('pass').value = $('pass2').value = '';
   $('send').hidden = false;
-  toast(`${items.length}件の控えを作りました`);
+  toast('控えを作りました。「送る・保存する」を押してください');
 }));
 $('send').addEventListener('click', guard(async () => {
   if (navigator.canShare && navigator.canShare({ files: [backupFile] })) {
@@ -666,22 +729,26 @@ $('restore').addEventListener('click', async () => {
     const data = await Backup.open(await file.text(), $('file-pass').value);
     // 最初の版の控えは、用件の一覧だけが入っている。
     const { items, words = [], hints = [] } = Array.isArray(data) ? { items: data } : data;
-    const have = new Set(await store('readonly', s => s.getAllKeys()));
-    const fresh = items.filter(i => !have.has(i.id));
-    await store('readwrite', s => { for (const i of fresh) s.put(i); });
+    let added = 0;
+    for (const name of ['items', ...KEPT]) {
+      const have = new Set(await store('readonly', s => s.getAllKeys(), name));
+      const fresh = (name === 'items' ? items : data[name] || []).filter(i => !have.has(i.id));
+      await store('readwrite', s => { for (const i of fresh) s.put(i); }, name);
+      if (name !== 'settings') added += fresh.length;
+    }
     for (const w of words) await register(w.word, w.wrongs);
     const haveHints = new Set(await store('readonly', s => s.getAllKeys(), 'hints'));
     await store('readwrite', s => { for (const h of hints) if (!haveHints.has(h.id)) s.put(h); }, 'hints');
     $('file').value = $('file-pass').value = '';
     await render();
-    toast(`${fresh.length}件を加えました`);
+    toast(`${added}件を加えました`);
   } catch (e) {
     toast(e.message);
   }
 });
 
 twice($('wipe'), 'もう一度押すとすべて消えます', async () => {
-  for (const name of ['items', 'words', 'hints']) await store('readwrite', s => s.clear(), name);
+  for (const name of ['items', 'words', 'hints', ...KEPT]) await store('readwrite', s => s.clear(), name);
   await render();
   toast('すべて消しました');
 });
@@ -691,8 +758,9 @@ addEventListener('online', showNet);
 addEventListener('offline', showNet);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { showNet(); guard(render)(); } });
 showNet();
-guard(async () => {
+// 案件と数字の部分（work.js）まで読み終えてから始める。
+addEventListener('DOMContentLoaded', guard(async () => {
   await show('today');
   if ('serviceWorker' in navigator) await navigator.serviceWorker.register('sw.js');
   if (navigator.storage && navigator.storage.persist) await navigator.storage.persist();
-})();
+}));

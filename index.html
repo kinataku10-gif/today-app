@@ -30,7 +30,28 @@
 
   <div id="work" hidden>
     <div id="areas" role="group" aria-label="仕事の区分"></div>
+    <div id="parts" role="group" aria-label="見る内容"></div>
     <div id="work-list"></div>
+  </div>
+
+  <div id="project" hidden>
+    <button data-view="work" class="quiet back" type="button">仕事に戻る</button>
+    <h2 id="project-name"></h2>
+    <p id="project-meta" class="hint"></p>
+    <div id="project-rate" class="rate"></div>
+    <button id="project-edit" class="wide" type="button">進み具合や期限を直す</button>
+    <h2>メモ</h2>
+    <textarea id="memo" rows="3" aria-label="この案件のメモ" placeholder="決まったこと、相手の反応、次に話すことなど"></textarea>
+    <button id="memo-add" class="wide" type="button">今日の日付でメモを残す</button>
+    <div id="memo-list"></div>
+    <div id="project-items"></div>
+  </div>
+
+  <div id="report" hidden>
+    <button data-view="work" class="quiet back" type="button">仕事に戻る</button>
+    <h2>法人の損益の見通し</h2>
+    <p class="hint">自分用の目安で、正式な決算書ではありません。法人税などの計算は入っていません。</p>
+    <div id="report-body"></div>
   </div>
 
   <div id="own" hidden>
@@ -102,6 +123,7 @@
     <h2>設定と控え</h2>
     <dl id="checks"></dl>
     <div class="row"><button data-view="words" type="button">言葉の辞書を開く</button><button data-view="ai" type="button">iPhoneのAIの準備</button></div>
+    <button id="corp-edit" class="wide" type="button">法人の決算月と税の扱い</button>
     <h3>控えを作る</h3>
     <p class="hint">パスワードで暗号化したファイルを作ります。アプリの置き場所を変えるときも、これで移します。パスワードを忘れると開けません。</p>
     <label for="pass">パスワード（8文字以上）</label>
@@ -141,6 +163,12 @@
   <button id="edit-finish" type="button" hidden>この長期の仕事を終える</button>
 </dialog>
 
+<dialog id="form" aria-labelledby="form-title">
+  <h2 id="form-title"></h2>
+  <div id="form-body"></div>
+  <div id="form-buttons"></div>
+</dialog>
+
 <p id="toast" role="status"></p>
 <div id="adders">
   <button id="open-type" type="button">手で入力</button>
@@ -155,6 +183,8 @@
 <script src="parse.js"></script>
 <script src="words.js"></script>
 <script src="backup.js"></script>
+<script src="numbers.js"></script>
 <script src="app.js"></script>
+<script src="work.js"></script>
 </body>
 </html>
