@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111418" media="(prefers-color-scheme: dark)">
+<title>自分管理 試作</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1 id="date"></h1>
+    <p id="net" role="status"></p>
+  </div>
+  <button id="open-settings" class="quiet" type="button">設定と確認</button>
+</header>
+
+<main>
+  <section id="review" hidden>
+    <h2>内容を確認</h2>
+    <p class="hint">まだ保存していません。違うところを直してから「確定する」を押してください。</p>
+    <div id="review-list"></div>
+    <div class="row">
+      <button id="cancel" class="quiet" type="button">やめる</button>
+      <button id="save" class="main" type="button">確定する</button>
+    </div>
+  </section>
+
+  <section id="manual" hidden>
+    <h2>貼り付けて取り込む</h2>
+    <p id="manual-why" class="hint"></p>
+    <label for="manual-text">ショートカットの結果</label>
+    <textarea id="manual-text" rows="5"></textarea>
+    <div class="row">
+      <button id="manual-cancel" class="quiet" type="button">やめる</button>
+      <button id="manual-go" class="main" type="button">内容を確認する</button>
+    </div>
+  </section>
+
+  <div id="lists"></div>
+
+  <section id="settings" hidden>
+    <h2>設定と確認</h2>
+    <dl id="checks"></dl>
+    <h3>ショートカットに入れる指示文</h3>
+    <p class="hint">「モデルを使用」の入力欄に貼り付け、末尾に音声入力の結果を差し込みます。</p>
+    <textarea id="prompt" rows="8" readonly aria-label="ショートカットに入れる指示文"></textarea>
+    <div class="row">
+      <button id="copy-prompt" type="button">指示文をコピー</button>
+      <button id="sample" type="button">見本で試す</button>
+    </div>
+    <h3>控えを作る</h3>
+    <p class="hint">パスワードで暗号化したファイルを作ります。アプリの置き場所を変えるときも、これで移します。パスワードを忘れると開けません。</p>
+    <label for="pass">パスワード（8文字以上）</label>
+    <input id="pass" type="password" autocomplete="off">
+    <label for="pass2">もう一度</label>
+    <input id="pass2" type="password" autocomplete="off">
+    <div class="row">
+      <button id="make" type="button">控えを作る</button>
+      <button id="send" class="main" type="button" hidden>送る・保存する</button>
+    </div>
+    <h3>控えを読み込む</h3>
+    <p class="hint">今あるデータは残し、足りないものだけを加えます。</p>
+    <label for="file">控えのファイル</label>
+    <input id="file" type="file">
+    <label for="file-pass">控えのパスワード</label>
+    <input id="file-pass" type="password" autocomplete="off">
+    <div class="row"><button id="restore" type="button">読み込む</button></div>
+    <h3>データを消す</h3>
+    <button id="wipe" class="danger" type="button">すべて消す</button>
+  </section>
+</main>
+
+<p id="toast" role="status"></p>
+<nav><button id="import" class="main" type="button">取り込む</button></nav>
+<script src="parse.js"></script>
+<script src="backup.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
