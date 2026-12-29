@@ -31,14 +31,14 @@ const SAMPLE = `タスク|本業|A案件の見積もりを出す|今日中
 長期|本業|D案件の立ち上げ|なし
 メモ|法人|C案件は次回に価格の話をする|なし`;
 
-const RECORDS = ['projects', 'goals', 'money'];
-// 控えに入れて、「すべて消す」で消すもの。settings には法人の決算月などが入る。
+const RECORDS = ['projects', 'goals', 'money', 'weights'];
+// 控えに入れて、「すべて消す」で消すもの。settings には法人の決算月と体重の目標が入る。
 const KEPT = [...RECORDS, 'settings'];
 const WORK_AREAS = ['本業', '法人'];
 
 // ---- 保存（iPhoneの中のIndexedDBだけを使う） ----
 const opened = new Promise((resolve, reject) => {
-  const req = indexedDB.open('jibun-proto', 3);
+  const req = indexedDB.open('jibun-proto', 4);
   req.onupgradeneeded = e => {
     if (e.oldVersion < 1) req.result.createObjectStore('items', { keyPath: 'id' });
     // words: 辞書。hints: 登録の候補と、「出さない」にしたもの。
@@ -47,7 +47,9 @@ const opened = new Promise((resolve, reject) => {
       req.result.createObjectStore('hints', { keyPath: 'id' });
     }
     // projects: 案件。goals: 目標の数字。money: 法人の売上と経費。settings: 法人の決算月など。
-    if (e.oldVersion < 3) for (const name of KEPT) req.result.createObjectStore(name, { keyPath: 'id' });
+    if (e.oldVersion < 3) for (const name of ['projects', 'goals', 'money', 'settings']) req.result.createObjectStore(name, { keyPath: 'id' });
+    // weights: 体重。id は日付。
+    if (e.oldVersion < 4) req.result.createObjectStore('weights', { keyPath: 'id' });
   };
   req.onsuccess = () => {
     req.result.onversionchange = () => req.result.close();
@@ -112,6 +114,7 @@ const VIEWS = ['today', 'work', 'project', 'report', 'own', 'settings', 'words',
 let view = 'today';
 let area = '本業';
 let part = '用件';
+let ownPart = '用件';
 let projects = [];
 let corp = null; // 法人の決算月、税の扱い、設立日
 const projectOf = item => projects.find(p => p.id === item.project);
@@ -245,7 +248,7 @@ async function renderToday(items) {
     more.addEventListener('click', guard(() => { part = '用件'; return show('work'); }));
     nodes.push(more);
   }
-  $('today-list').replaceChildren(...nodes);
+  $('today-list').replaceChildren(...nodes, ...await weightPrompt());
   $('backup-note').hidden = !backupDue([...items, ...(await Promise.all(RECORDS.map(allOf))).flat()]);
   const [first] = await suggestions(items);
   $('today-hint').replaceChildren(...(first ? [hintCard(first)] : []));
@@ -300,7 +303,18 @@ function setAdders() {
   $('adders').hidden = ['report', 'add', 'review', 'settings', 'words', 'ai'].includes(view);
   const inWork = view === 'work' && area ? part : '用件';
   $('open-type').hidden = inWork === '数字';
-  $('open-type').textContent = inWork === '案件' ? '案件を追加' : view === 'project' ? '用件を追加' : '手で入力';
+  const weighing = view === 'own' && ownPart === '体重';
+  $('open-type').textContent = weighing ? '体重を記録' : inWork === '案件' ? '案件を追加' : view === 'project' ? '用件を追加' : '手で入力';
+}
+
+async function renderOwn(items) {
+  $('own-parts').replaceChildren(...['用件', '体重'].map(name => {
+    const b = el('button', { type: 'button', textContent: name, ariaPressed: String(ownPart === name) });
+    b.addEventListener('click', guard(async () => { ownPart = name; await render(); }));
+    return b;
+  }));
+  if (ownPart === '体重') return renderWeight($('own-list'));
+  renderArea($('own-list'), items.filter(i => i.area === '個人'));
 }
 
 async function render() {
@@ -313,7 +327,7 @@ async function render() {
   if (view === 'work') await renderWork(items);
   if (view === 'project') await renderProject(items);
   if (view === 'report') await renderReport();
-  if (view === 'own') renderArea($('own-list'), items.filter(i => i.area === '個人'));
+  if (view === 'own') await renderOwn(items);
   if (view === 'settings') await checks();
   if (view === 'words') await renderWords(items);
   setAdders();
@@ -406,6 +420,7 @@ function edit(item, focus) {
 // 開いている画面に合わせて、区分と日付の初めの値を入れておく。
 $('open-type').addEventListener('click', () => {
   if (view === 'work' && area && part === '案件') return newProject();
+  if (view === 'own' && ownPart === '体重') return editWeight();
   const project = view === 'project' ? projectOf({ project: projectId }) : null;
   edit({
     id: crypto.randomUUID(),
@@ -558,15 +573,18 @@ async function review(text) {
   draft = Parse.split(text).map(raw => {
     const fixed = Words.apply(raw, words);
     const d = Parse.one(fixed.text);
+    const weight = Weight.spoken(/[|｜]/.test(raw) ? d.title : raw, Parse.iso(new Date()));
+    if (weight) return { weight: true, on: weight.id, kg: weight.kg.toFixed(1), title: '' };
     const project = findProject(d) || (here && (!d.area || d.area === here.area) ? here : null);
     if (project) d.area = project.area;
     return { ...d, project: project ? project.id : '', heard: d.title, marks: fixed.marks, like: Words.similar(d.title, words) };
   });
   if (!draft.length) return toast('文字が入っていません');
   $('review-list').replaceChildren(...draft.map(d => {
-    const parts = fields(d);
-    const card = el('div', { className: d.unsure ? 'card unsure' : 'card' },
-      parts[0], ...wordNotes(d, parts[0].querySelector('input')), parts[1]);
+    const parts = d.weight ? [] : fields(d);
+    const card = el('div', { className: d.unsure ? 'card unsure' : 'card' }, ...(d.weight
+      ? [kgInput('体重（kg）', d.kg, v => { d.kg = v; }), input('日付', 'date', d.on, v => { d.on = v; })]
+      : [parts[0], ...wordNotes(d, parts[0].querySelector('input')), parts[1]]));
     if (d.said) card.append(el('p', { className: 'hint', textContent: `話した言い方：${d.said}` }));
     if (d.unsure) {
       card.append(el('p', {
@@ -643,7 +661,10 @@ $('paste').addEventListener('click', async () => {
   guard(review)(text);
 });
 $('save').addEventListener('click', guard(async () => {
-  const items = draft.filter(d => d.title.trim());
+  const items = draft.filter(d => !d.weight && d.title.trim());
+  const weights = draft.filter(d => d.weight).map(d => ({ id: d.on, kg: Weight.read(d.kg), createdAt: Date.now() }));
+  if (weights.some(w => w.kg === null || !w.id || w.id > Parse.iso(new Date()))) return toast('体重と日付を確かめてください');
+  await store('readwrite', s => { for (const w of weights) s.put(w); }, 'weights');
   await store('readwrite', s => {
     items.forEach(({ kind, area: a, project, title, due, time }, n) => {
       s.put({ id: crypto.randomUUID(), kind, area: a, project, title: title.trim(), due, time, done: false, createdAt: Date.now() + n });
@@ -653,7 +674,7 @@ $('save').addEventListener('click', guard(async () => {
   draft = [];
   $('add-text').value = '';
   await show(before);
-  toast(`${items.length}件を保存しました`);
+  toast(`${items.length + weights.length}件を保存しました`);
 }));
 
 // ---- 設定と確認 ----
@@ -671,6 +692,7 @@ async function checks() {
     ['最後の控え', last ? shortDate(last) : 'まだありません'],
     ['保存している用件', `${counts[0]}件`],
     ['案件・目標・売上と経費', `${counts[1]}件・${counts[2]}件・${counts[3]}件`],
+    ['体重の記録', `${counts[4]}日分`],
     ['辞書の言葉', `${await store('readonly', s => s.count(), 'words')}語`],
     ['ホーム画面から起動', standalone ? 'はい' : 'いいえ（Safariで開いています）'],
     ['通信なしで開く準備', ready ? 'できています' : 'まだです。一度閉じて開き直してください'],

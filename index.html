@@ -35,8 +35,8 @@
   </div>
 
   <div id="work" hidden>
-    <div id="areas" role="group" aria-label="仕事の区分"></div>
-    <div id="parts" role="group" aria-label="見る内容"></div>
+    <div id="areas" class="tabs" role="group" aria-label="仕事の区分"></div>
+    <div id="parts" class="tabs" role="group" aria-label="見る内容"></div>
     <div id="work-list"></div>
   </div>
 
@@ -62,6 +62,7 @@
 
   <div id="own" hidden>
     <h2>個人</h2>
+    <div id="own-parts" class="tabs" role="group" aria-label="見る内容"></div>
     <div id="own-list"></div>
   </div>
 
@@ -155,7 +156,7 @@
     </div>
   </section>
 </main>
-<footer id="version">版 8</footer>
+<footer id="version">版 9</footer>
 
 <dialog id="edit" aria-labelledby="edit-title">
   <h2 id="edit-title"></h2>
@@ -192,7 +193,9 @@
 <script src="words.js"></script>
 <script src="backup.js"></script>
 <script src="numbers.js"></script>
+<script src="weight.js"></script>
 <script src="app.js"></script>
 <script src="work.js"></script>
+<script src="own.js"></script>
 </body>
 </html>
