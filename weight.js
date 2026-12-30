@@ -28,25 +28,43 @@ const Weight = (() => {
   const ITEMS = [
     { key: 'fat', name: '体脂肪率', label: /体脂肪率|body fat/i, fix: n => round(n <= 1 ? n * 100 : n), ok: n => n >= 2 && n <= 75 },
     { key: 'bmi', name: 'BMI', label: /BMI|ボディマス|body mass index/i, fix: round, ok: n => n >= 10 && n <= 80 },
-    { key: 'steps', name: '歩数', label: /歩数|steps?/i, fix: Math.round, ok: n => n >= 0 && n <= 200000 },
+    { key: 'steps', name: '歩数', label: /歩数|steps?/i, fix: Math.round, ok: n => n >= 1 && n <= 200000 }, // 0 は記録がない日
     { key: 'kg', name: '体重', label: /体重|weight|body mass/i, fix: round, ok: valid },
   ];
+
+  // 日付の書き方はiPhoneの設定で変わる。「2026/12/30」「2026年12月30日」「令和8年12月30日」「Dec 30, 2026」「30 Dec 2026」を読む。
+  const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+  function day(text) {
+    const make = (m, y, month, date) => ({ text: m[0], id: [y, ...[month, date].map(n => String(n).padStart(2, '0'))].join('-') });
+    let m = text.match(/(\d{4})[-\/.年]\s?(\d{1,2})[-\/.月]\s?(\d{1,2})日?/);
+    if (m) return make(m, m[1], m[2], m[3]);
+    m = text.match(/(?:令和|R)\s?(\d{1,2})[-\/.年]\s?(\d{1,2})[-\/.月]\s?(\d{1,2})日?/);
+    if (m) return make(m, 2018 + Number(m[1]), m[2], m[3]);
+    const name = `(${MONTHS.join('|')})[a-z]*\\.?`;
+    m = text.match(new RegExp(`\\b${name}\\s(\\d{1,2}),?\\s(\\d{4})`, 'i'));
+    if (m) return make(m, m[3], MONTHS.indexOf(m[1].toLowerCase()) + 1, m[2]);
+    m = text.match(new RegExp(`(\\d{1,2})\\s${name}\\s(\\d{4})`, 'i'));
+    return m && make(m, m[3], MONTHS.indexOf(m[2].toLowerCase()) + 1, m[1]);
+  }
 
   // ヘルスケアから取り出した文字。1行に「項目 日付 値」が入っていれば読む。項目の名前がない行は体重とみなす。
   // 知らない項目や読めない行は飛ばす。同じ項目が同じ日に複数あれば、後の行を使う。
   function parse(text, today) {
     const found = Object.fromEntries(ITEMS.map(i => [i.key, new Map()]));
     for (const raw of text.normalize('NFKC').split(/\r?\n/)) {
-      const d = raw.match(/(\d{4})[-\/.年]\s?(\d{1,2})[-\/.月]\s?(\d{1,2})日?/);
+      const d = day(raw);
       if (!d || /lb|ポンド/i.test(raw)) continue;
-      const id = [d[1], d[2].padStart(2, '0'), d[3].padStart(2, '0')].join('-');
+      const { id } = d;
       const at = Date.parse(`${id}T00:00:00Z`);
       if (Number.isNaN(at) || iso(at / DAY) !== id || id > today) continue;
-      const rest = raw.replace(d[0], ' ').replace(/\d{1,2}[:時]\d{1,2}(?:[:分]\d{1,2})?/g, ' ').replace(/(\d),(?=\d{3})/g, '$1');
+      const rest = raw.replace(d.text, ' ')
+        .replace(/\d{1,2}[:時]\d{1,2}(?:[:分]\d{1,2})?/g, ' ').replace(/(\d),(?=\d{3})/g, '$1');
       const named = ITEMS.find(i => i.label.test(rest));
       if (!named && /[^\s\d.,;:|/a-z%()キロ午前後-]/i.test(rest)) continue;
       const item = named || ITEMS.find(i => i.key === 'kg');
-      const value = (rest.match(/\d+(?:\.\d+)?/g) || []).map(n => item.fix(Number(n))).find(item.ok);
+      const value = (rest.match(/\d+(?:\.\d+)?/g) || []).map(n => item.fix(Number(n))).filter(item.ok).pop(); // 値は行の最後にある。
+      // 「過去30日」の歩数は、30日前の日だけ途中の時刻からの合計になるので使わない。
+      if (item.key === 'steps' && id === iso(dayNo(today) - 30)) continue;
       if (value !== undefined) found[item.key].set(id, value);
     }
     return Object.fromEntries(Object.entries(found).map(([key, days]) => [key,

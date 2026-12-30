@@ -223,7 +223,9 @@ async function pasteHealth(say) {
     return;
   }
   if (!await importHealth(text)) {
-    say(UNREAD);
+    // 形が合わないときは、数字を0に伏せて見せる。スクショを送っても体重などが分からないようにするため。
+    const row = text.split(/\r?\n/).find(t => Weight.ITEMS.some(i => i.label.test(t)));
+    say(row ? `記録の形を読み取れませんでした。届いた形：${row.replace(/\d/g, '0').slice(0, 60)}` : UNREAD);
     return;
   }
   // 取り込んだ記録をクリップボードに残さない。上書きできなくても、取り込みは済んでいる。
