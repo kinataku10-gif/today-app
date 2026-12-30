@@ -16,6 +16,7 @@ const WEIGHT_RECIPE = `ショートカットの名前は「${HEALTH_NAME}」。
 3. すべての行を改行でつなぎ、「クリップボードにコピー」する。コピーの設定は「ローカルのみ」をオンにして、ほかのデバイスと共有しない。
 ほかの操作は入れない。外部への送信はしない。`;
 // すでに作ったショートカットを、「変更を説明」の欄で直すための文。
+const EXPIRE_FIX = '「クリップボードにコピー」の「有効期限」を、実行した時刻の2時間後にする。「ローカルのみ」はオンのままにする。ほかの操作は変えない。';
 const LOCAL_FIX = '「クリップボードにコピー」の「ローカルのみ」をオンにして、ほかのデバイスと共有しないようにする。ほかの操作は変えない。';
 
 const kgText = n => `${n.toFixed(1)}kg`;
@@ -210,28 +211,51 @@ async function importHealth(text) {
   return true;
 }
 
+const UNREAD = '記録を読み取れませんでした。ショートカットが終わってから、もう一度押してください。';
+
+async function pasteHealth(say) {
+  say('「ペースト」と出たら、それを押してください。');
+  let text;
+  try {
+    text = await navigator.clipboard.readText();
+  } catch {
+    say('読めませんでした。もう一度押して、出てきた「ペースト」を押してください。');
+    return;
+  }
+  if (!await importHealth(text)) {
+    say(UNREAD);
+    return;
+  }
+  // 取り込んだ記録をクリップボードに残さない。上書きできなくても、取り込みは済んでいる。
+  await navigator.clipboard.writeText('取り込み済み').catch(() => {});
+}
+
+// 取り出しをショートカットのオートメーションに任せると、アプリでの操作は貼り付けだけになる。
+function healthAuto() {
+  const on = localStorage.getItem('healthAuto') === '1';
+  const toggle = button(on ? '「今日」の貼り付けボタンをやめる' : '「今日」に貼り付けボタンを出す', async () => {
+    if (on) localStorage.removeItem('healthAuto');
+    else localStorage.setItem('healthAuto', '1');
+    await render();
+    toast(on ? 'ボタンをやめました' : '「今日」の画面に、1日1回ボタンが出ます');
+  });
+  return el('details', {}, el('summary', { textContent: '取り出しを自動にする' }),
+    el('p', { className: 'hint', textContent: '体重計のアプリを閉じたときに、iPhoneが記録を取り出しておきます。このアプリでは貼り付けるだけになります。先に「最初の準備」を終え、「ローカルのみ」がオンになっているか確かめてください。' }),
+    el('ol', { className: 'steps' },
+      el('li', {}, `「ショートカット」アプリで「${HEALTH_NAME}」を開き、「変更を説明」に次の文を貼り付けます。コピーした記録が、2時間で消えるようになります。`,
+        button('2時間で消す文をコピー', async () => { await navigator.clipboard.writeText(EXPIRE_FIX); toast('コピーしました'); })),
+      el('li', {}, '「編集」→「オートメーション」を押し、「App」を選びます。体重計のアプリを選んで「閉じている」だけをオンにし、「すぐに実行」を選びます。',
+        el('span', { className: 'hint', textContent: `「編集」の中に「オートメーション」がないときは、ショートカットアプリの「オートメーション」の画面で「＋」を押し、同じ条件で「${HEALTH_NAME}」を選びます。` })),
+      el('li', {}, '「今日」に貼り付けボタンを出します。', toggle)),
+    el('p', { className: 'hint', textContent: '取り出しは、体重計のアプリを閉じるたびに動き、そのときコピーしていた文字は置き換わります。ロック中はヘルスケアを読めないので、時刻で動かす形は向きません。' }));
+}
+
 function healthImport() {
   const last = localStorage.getItem('lastHealth');
   const note = el('p', { className: 'warn', role: 'status' });
   const box = el('textarea', { rows: 3, ariaLabel: '取り出した記録', placeholder: '体重 2026-01-01 70.5' });
-  const unread = '記録を読み取れませんでした。ショートカットが終わってから、もう一度押してください。';
-  const paste = button('2. 貼り付けて取り込む', async () => {
-    note.textContent = '「ペースト」と出たら、それを押してください。';
-    let text;
-    try {
-      text = await navigator.clipboard.readText();
-    } catch {
-      note.textContent = '読めませんでした。もう一度押して、出てきた「ペースト」を押すか、下の「うまくいかないとき」の欄に貼り付けてください。';
-      return;
-    }
-    if (!await importHealth(text)) {
-      note.textContent = unread;
-      return;
-    }
-    // 取り込んだ記録をクリップボードに残さない。上書きできなくても、取り込みは済んでいる。
-    await navigator.clipboard.writeText('取り込み済み').catch(() => {});
-  });
-  const typed = button('この内容を取り込む', async () => { if (!await importHealth(box.value)) note.textContent = unread; });
+  const paste = button('2. 貼り付けて取り込む', () => pasteHealth(text => { note.textContent = text; }));
+  const typed = button('この内容を取り込む', async () => { if (!await importHealth(box.value)) note.textContent = UNREAD; });
   const setup = el('details', { open: !last }, el('summary', { textContent: '最初の準備（1回だけ）' }),
     el('ol', { className: 'steps' },
       el('li', {}, '作り方の文をコピーします。', button('作り方の文をコピー', async () => { await navigator.clipboard.writeText(HEALTH_RECIPE); toast('コピーしました'); })),
@@ -246,7 +270,7 @@ function healthImport() {
     el('p', { className: 'ask', textContent: 'ヘルスケアから取り込む' }),
     el('p', { className: 'hint', textContent: last ? `前回は${shortDate(last)}。前回からの分もまとめて入るので、週1回で足ります。` : '体重、体脂肪率、BMIは過去1年分、歩数は過去30日分をまとめて入れます。入っていない項目は飛ばします。先に下の準備をしてください。' }),
     el('div', { className: 'box-list' }, button('1. 記録を取り出す', () => launch(`shortcuts://run-shortcut?name=${encodeURIComponent(HEALTH_NAME)}`)), paste),
-    note, setup,
+    note, setup, healthAuto(),
     el('details', {}, el('summary', { textContent: 'うまくいかないとき' }),
       el('p', { className: 'hint', textContent: '準備でうまく作れないときは、体重だけの短い作り方で作り直します。' }),
       button('体重だけの作り方をコピー', async () => { await navigator.clipboard.writeText(WEIGHT_RECIPE); toast('コピーしました'); }, 'wide'),
@@ -309,10 +333,13 @@ async function renderHealth(target) {
   target.replaceChildren(...nodes);
 }
 
-// 「今日」に出す入口。取り込みを使っていれば7日ごとに取り込みを、使っていなければ目標がある間だけ記録を勧める。
+// 「今日」に出す入口。取り出しを自動にしていれば1日1回の貼り付けを、取り込みを使っていれば7日ごとに取り込みを、使っていなければ目標がある間だけ記録を勧める。
 async function weightPrompt() {
   const today = Parse.iso(new Date());
   const last = localStorage.getItem('lastHealth');
+  if (localStorage.getItem('healthAuto') === '1') {
+    return last === today ? [] : [button('体重計の記録を貼り付けて取り込む', () => pasteHealth(toast), 'wide')];
+  }
   if (last) {
     if (last > Parse.iso(Parse.addDays(new Date(), -7))) return [];
     return [button('ヘルスケアから取り込む', () => { ownPart = '健康'; return show('own'); }, 'wide')];
