@@ -155,6 +155,7 @@ async function renderProject(items) {
   $('project-name').textContent = p.name;
   $('project-meta').textContent = [p.area, p.type, p.state, personOf(p.owner) && `担当 ${personOf(p.owner).name}`, p.due && `期限 ${shortDate(p.due)}`].filter(Boolean).join('・');
   $('project-rate').replaceChildren(bar(p.rate, 100, '進み具合'), el('span', { textContent: `${p.rate}%` }));
+  $('project-plan').replaceChildren(...projectPlan(p));
   const memos = [...p.log].sort((a, b) => b.on.localeCompare(a.on)).map(m => line({ title: m.text, meta: shortDate(m.on), open: () => editMemo(p, m) }));
   $('memo-list').replaceChildren(...(memos.length ? [el('div', { className: 'list' }, ...memos)] : []));
   $('project-items').replaceChildren(

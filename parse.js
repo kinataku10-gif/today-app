@@ -133,7 +133,7 @@ const Parse = (() => {
 
   const lines = (text, now = new Date()) => split(text).map(l => one(l, now));
 
-  return { KINDS, AREAS, iso, addDays, date, time, split, one, lines };
+  return { KINDS, AREAS, clean, iso, addDays, date, time, split, one, lines };
 })();
 
 if (typeof module !== 'undefined') module.exports = Parse;

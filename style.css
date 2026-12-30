@@ -145,3 +145,19 @@ tbody tr:last-child > * { border-bottom: 0; }
 .chart .bar { fill: var(--accent); }
 .gap { margin-top: 12px; }
 .plain { justify-content: space-between; align-items: baseline; padding: 10px 14px; }
+/* 工程表。どの行も左右の余白がそろうので、目盛りと縦に合う。 */
+.track { position: relative; display: block; height: 14px; margin: 6px 0 2px; overflow: hidden; }
+.track > * { position: absolute; top: 0; bottom: 0; }
+.track > .week { width: 1px; background: var(--line); }
+.track > :is(.plan, .fill) { top: 2px; bottom: 2px; min-width: 3px; border-radius: 3px; background: var(--accent); }
+.track > .plan { opacity: .35; }
+.track > .over { background: var(--danger); }
+.track > .now { width: 2px; margin-left: -1px; background: var(--ink); }
+.track > .spot { width: 8px; top: 3px; bottom: 3px; margin-left: -4px; border-radius: 50%; background: var(--accent); }
+.track > .limit { width: 9px; top: 2.5px; bottom: 2.5px; margin-left: -4.5px; transform: rotate(45deg); background: var(--danger); }
+.scale { position: relative; height: 20px; margin: 8px 14px 0; font-size: 12px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.scale > span { position: absolute; }
+.plan-top { position: sticky; top: 0; z-index: 1; margin: 8px 0 -8px; padding-top: env(safe-area-inset-top); background: var(--bg); }
+.head .title { font-weight: 600; }
+.inset { padding: 8px 14px; margin: 0; }
+#own-list .meta { white-space: pre-wrap; }
