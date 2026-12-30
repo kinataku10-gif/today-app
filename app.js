@@ -135,9 +135,10 @@ async function show(name) {
   Update.apply();
 }
 
-// 入力の途中や控えの作成中は、新しい版への切り替えを待つ。
-Update.busyWhen(() => ['add', 'review', 'words', 'settings'].includes(view)
-  || Boolean(document.querySelector('dialog[open]') || ['add-text', 'memo', 'topic', 'talk'].some(id => $(id).value.trim())));
+// 書きかけの文字や、作ったばかりの控えがある間は、新しい版への切り替えを待つ。
+const TYPED = ['add-text', 'memo', 'topic', 'talk', 'word-right', 'word-wrong', 'pass', 'pass2', 'file-pass'];
+Update.busyWhen(() => ['add', 'review'].includes(view) || !$('send').hidden
+  || Boolean(document.querySelector('dialog[open]')) || TYPED.some(id => $(id).value.trim()));
 for (const d of document.querySelectorAll('dialog')) d.addEventListener('close', () => Update.apply());
 
 // ---- 一覧の部品 ----
@@ -715,11 +716,19 @@ for (const b of document.querySelectorAll('[data-view]')) {
   b.addEventListener('click', guard(() => show(b.dataset.view)));
 }
 $('update-check').addEventListener('click', async () => {
+  const b = $('update-check');
+  b.disabled = true;
+  toast('新しい版を確かめています');
   try {
-    toast(await Update.check() ? '新しい版を準備しています' : `最新です（${$('version').textContent}）`);
+    if (!await Update.check()) toast(`最新です（${$('version').textContent}）`);
+    else if (!$('update-note').hidden) {
+      toast('新しい版があります。入力中のものを保存してから、画面の上のボタンで切り替えてください');
+      scrollTo(0, 0);
+    }
   } catch {
-    toast('確かめられませんでした。通信できるときに押してください');
+    toast('確かめられませんでした。ネットにつないで、もう一度押してください');
   }
+  b.disabled = false;
 });
 $('sample').addEventListener('click', guard(() => { before = 'today'; return review(SAMPLE); }));
 
@@ -807,5 +816,7 @@ showNet();
 // 案件と数字の部分（work.js）まで読み終えてから始める。
 addEventListener('DOMContentLoaded', guard(async () => {
   await show('today');
+  if (sessionStorage.getItem('updated')) toast(`最新の${$('version').textContent}になりました`);
+  sessionStorage.removeItem('updated');
   if (navigator.storage && navigator.storage.persist) await navigator.storage.persist();
 }));

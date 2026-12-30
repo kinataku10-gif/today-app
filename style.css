@@ -124,7 +124,9 @@ tr > :first-child { position: sticky; left: 0; background: var(--card); text-ali
 thead th { color: var(--quiet); }
 .strong > * { font-weight: 700; }
 tbody tr:last-child > * { border-bottom: 0; }
-#version { margin-top: 32px; text-align: center; color: var(--quiet); font-size: 13px; }
+.foot { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 32px; }
+.foot button { font-size: 14px; }
+#version { color: var(--quiet); font-size: 14px; }
 #update-note { margin-top: 12px; border-color: var(--accent); }
 .chart { margin-top: 8px; padding: 10px 8px 6px; border-radius: 12px; background: var(--card); }
 .chart svg { display: block; width: 100%; height: auto; touch-action: pan-y; }

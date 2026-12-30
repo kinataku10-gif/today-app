@@ -6,18 +6,41 @@ const Update = (() => {
   let ready = false; // 新しい版の準備ができ、開き直しを待っている
   let isBusy = () => false;
 
+  function reload() {
+    sessionStorage.setItem('updated', '1'); // 開き直したあとに、切り替わったことを知らせる。
+    location.reload();
+  }
+
   // 入力の途中なら開き直さず、知らせだけを出す。
   function apply() {
     if (!ready) return;
     if (isBusy()) document.getElementById('update-note').hidden = false;
-    else location.reload();
+    else reload();
   }
 
+  const settled = worker => new Promise((resolve, reject) => {
+    const look = () => {
+      if (worker.state === 'activated') resolve();
+      if (worker.state === 'redundant') reject(new Error('新しい版を保存できませんでした'));
+    };
+    worker.addEventListener('statechange', look);
+    look();
+  });
+
+  // 新しい版があれば準備が終わるまで待ち、切り替える。戻り値は、新しい版があったかどうか。
   async function check() {
-    const reg = await navigator.serviceWorker.getRegistration();
-    if (!reg) return false;
+    const reg = await navigator.serviceWorker.ready;
     await reg.update();
-    return Boolean(reg.installing || reg.waiting || ready);
+    const coming = reg.installing || reg.waiting;
+    if (coming) await settled(coming);
+    // 画面が止まっている間に入れ替わると、切り替わりの知らせが届かないことがある。
+    // 保存されている版が1つだけで、画面の版と違えば、入れ替えは済んでいる。
+    const kept = await caches.keys();
+    const shown = `app-${document.getElementById('version').textContent.replace(/\D/g, '')}`;
+    if (kept.length === 1 && kept[0] !== shown) ready = true;
+    const found = ready;
+    apply();
+    return found;
   }
   const quietly = () => check().catch(() => {}); // 通信できないときは、次の機会に確かめる。
 
@@ -37,7 +60,7 @@ const Update = (() => {
   }
 
   document.addEventListener('DOMContentLoaded', () => {
-    document.getElementById('update-go').addEventListener('click', () => location.reload());
+    document.getElementById('update-go').addEventListener('click', reload);
   });
 
   return { check, apply, busyWhen: test => { isBusy = test; } };
