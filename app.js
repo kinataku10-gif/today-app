@@ -715,12 +715,14 @@ async function checks() {
 for (const b of document.querySelectorAll('[data-view]')) {
   b.addEventListener('click', guard(() => show(b.dataset.view)));
 }
+// 通信が途中で止まっても、押したままの状態で固まらないようにする。
+const soon = work => Promise.race([work, new Promise((_, stop) => { setTimeout(() => stop(new Error('時間切れ')), 30000); })]);
 $('update-check').addEventListener('click', async () => {
   const b = $('update-check');
   b.disabled = true;
-  toast('新しい版を確かめています');
+  b.textContent = '確かめています…';
   try {
-    if (!await Update.check()) toast(`最新です（${$('version').textContent}）`);
+    if (!await soon(Update.check())) toast(`最新です（${$('version').textContent}）`);
     else if (!$('update-note').hidden) {
       toast('新しい版があります。入力中のものを保存してから、画面の上のボタンで切り替えてください');
       scrollTo(0, 0);
@@ -729,6 +731,7 @@ $('update-check').addEventListener('click', async () => {
     toast('確かめられませんでした。ネットにつないで、もう一度押してください');
   }
   b.disabled = false;
+  b.textContent = '最新にする';
 });
 $('sample').addEventListener('click', guard(() => { before = 'today'; return review(SAMPLE); }));
 

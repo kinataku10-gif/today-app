@@ -174,6 +174,8 @@ function healthChart(all, { name, show, bars }, target, today) {
 
 // ---- ヘルスケアから取り込む ----
 // 前に取り込んだ日は新しい内容に置き換え、本人が手や声で入れた日はそのまま残す。1日1件なので二重にはならない。
+let healthResult = ''; // 直前の取り込みの結果。知らせが消えたあとも、取り込みの欄に残す。
+
 async function importHealth(text) {
   const { kg, ...others } = Weight.parse(text, Parse.iso(new Date()));
   if (!kg.length && !Object.values(others).some(list => list.length)) return false;
@@ -204,10 +206,15 @@ async function importHealth(text) {
   }
   await store('readwrite', s => { for (const id of touched) s.put(days.get(id)); }, 'health');
 
-  localStorage.setItem('lastHealth', Parse.iso(new Date()));
-  await render();
   const news = Weight.ITEMS.filter(i => added[i.key]).map(i => `${i.name}${added[i.key]}日分`).reverse();
-  toast([news.length && `${news.join('、')}を加えました`, changed && `${changed}日分を新しい数字に直しました`].filter(Boolean).join('。') || '新しい記録はありませんでした');
+  const read = kg.length + Object.values(others).reduce((n, list) => n + list.length, 0);
+  const done = [news.length && `${news.join('、')}を加えました`, changed && `${changed}日分を新しい数字に直しました`].filter(Boolean).join('。')
+    || `${read}件を読み取りましたが、新しい記録はありませんでした`;
+  const now = new Date();
+  healthResult = `${now.getHours()}時${String(now.getMinutes()).padStart(2, '0')}分の取り込み：${done}`;
+  localStorage.setItem('lastHealth', Parse.iso(now));
+  await render();
+  toast(done);
   return true;
 }
 
@@ -254,7 +261,7 @@ function healthAuto() {
 
 function healthImport() {
   const last = localStorage.getItem('lastHealth');
-  const note = el('p', { className: 'warn', role: 'status' });
+  const note = el('p', { className: 'warn', role: 'status', textContent: healthResult });
   const box = el('textarea', { rows: 3, ariaLabel: '取り出した記録', placeholder: '体重 2026-01-01 70.5' });
   const paste = button('2. 貼り付けて取り込む', () => pasteHealth(text => { note.textContent = text; }));
   const typed = button('この内容を取り込む', async () => { if (!await importHealth(box.value)) note.textContent = UNREAD; });
