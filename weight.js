@@ -24,20 +24,33 @@ const Weight = (() => {
     return valid(kg) ? { id: iso(dayNo(today) - back), kg } : null;
   }
 
-  // ヘルスケアから取り出した文字。1行に日付と体重が1つずつ入っていれば読む。同じ日は後の行を使う。
+  // ヘルスケアから取り込む項目。体脂肪率は 0.225 と 22.5 のどちらで届いても % にそろえる。
+  const ITEMS = [
+    { key: 'fat', name: '体脂肪率', label: /体脂肪率|body fat/i, fix: n => round(n <= 1 ? n * 100 : n), ok: n => n >= 2 && n <= 75 },
+    { key: 'bmi', name: 'BMI', label: /BMI|ボディマス|body mass index/i, fix: round, ok: n => n >= 10 && n <= 80 },
+    { key: 'steps', name: '歩数', label: /歩数|steps?/i, fix: Math.round, ok: n => n >= 0 && n <= 200000 },
+    { key: 'kg', name: '体重', label: /体重|weight|body mass/i, fix: round, ok: valid },
+  ];
+
+  // ヘルスケアから取り出した文字。1行に「項目 日付 値」が入っていれば読む。項目の名前がない行は体重とみなす。
+  // 知らない項目や読めない行は飛ばす。同じ項目が同じ日に複数あれば、後の行を使う。
   function parse(text, today) {
-    const days = new Map();
+    const found = Object.fromEntries(ITEMS.map(i => [i.key, new Map()]));
     for (const raw of text.normalize('NFKC').split(/\r?\n/)) {
       const d = raw.match(/(\d{4})[-\/.年]\s?(\d{1,2})[-\/.月]\s?(\d{1,2})日?/);
       if (!d || /lb|ポンド/i.test(raw)) continue;
       const id = [d[1], d[2].padStart(2, '0'), d[3].padStart(2, '0')].join('-');
       const at = Date.parse(`${id}T00:00:00Z`);
       if (Number.isNaN(at) || iso(at / DAY) !== id || id > today) continue;
-      const rest = raw.replace(d[0], ' ').replace(/\d{1,2}[:時]\d{1,2}(?:[:分]\d{1,2})?/g, ' ');
-      const kg = (rest.match(/\d+(?:\.\d+)?/g) || []).map(n => round(Number(n))).find(valid);
-      if (kg) days.set(id, kg);
+      const rest = raw.replace(d[0], ' ').replace(/\d{1,2}[:時]\d{1,2}(?:[:分]\d{1,2})?/g, ' ').replace(/(\d),(?=\d{3})/g, '$1');
+      const named = ITEMS.find(i => i.label.test(rest));
+      if (!named && /[^\s\d.,;:|/a-z%()キロ午前後-]/i.test(rest)) continue;
+      const item = named || ITEMS.find(i => i.key === 'kg');
+      const value = (rest.match(/\d+(?:\.\d+)?/g) || []).map(n => item.fix(Number(n))).find(item.ok);
+      if (value !== undefined) found[item.key].set(id, value);
     }
-    return [...days].map(([id, kg]) => ({ id, kg })).sort((a, b) => a.id.localeCompare(b.id));
+    return Object.fromEntries(Object.entries(found).map(([key, days]) => [key,
+      [...days].map(([id, value]) => ({ id, value })).sort((p, q) => p.id.localeCompare(q.id))]));
   }
 
   // 直近28日の記録に直線を当てて、1週間あたりの増減と今の水準を出す。日ごとの上下に振られないようにするため。
@@ -71,7 +84,7 @@ const Weight = (() => {
     };
   }
 
-  return { read, spoken, parse, trend, progress, dayNo };
+  return { ITEMS, read, spoken, parse, trend, progress, dayNo };
 })();
 
 if (typeof module !== 'undefined') module.exports = Weight;

@@ -53,6 +53,22 @@
     <div id="project-items"></div>
   </div>
 
+  <div id="person" hidden>
+    <button data-view="work" class="quiet back" type="button">仕事に戻る</button>
+    <h2 id="person-name"></h2>
+    <p id="person-role" class="hint"></p>
+    <p id="person-next"></p>
+    <button id="person-edit" class="wide" type="button">次の面談の日や名前を直す</button>
+    <h2>次の面談で話すこと</h2>
+    <div id="topic-list"></div>
+    <div class="line"><input id="topic" type="text" aria-label="話すこと" placeholder="例：来月の担当の相談" autocomplete="off"><button id="topic-add" type="button">足す</button></div>
+    <h2>面談メモ</h2>
+    <textarea id="talk" rows="4" aria-label="面談メモ" placeholder="話した内容、約束したこと"></textarea>
+    <button id="talk-add" class="wide" type="button">今日の日付で面談メモを残す</button>
+    <div id="talk-list"></div>
+    <div id="person-more"></div>
+  </div>
+
   <div id="report" hidden>
     <button data-view="work" class="quiet back" type="button">仕事に戻る</button>
     <h2>法人の損益の見通し</h2>
@@ -156,7 +172,7 @@
     </div>
   </section>
 </main>
-<footer id="version">版 9</footer>
+<footer id="version">版 10</footer>
 
 <dialog id="edit" aria-labelledby="edit-title">
   <h2 id="edit-title"></h2>
@@ -196,6 +212,7 @@
 <script src="weight.js"></script>
 <script src="app.js"></script>
 <script src="work.js"></script>
+<script src="people.js"></script>
 <script src="own.js"></script>
 </body>
 </html>

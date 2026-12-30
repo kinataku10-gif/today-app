@@ -31,14 +31,14 @@ const SAMPLE = `タスク|本業|A案件の見積もりを出す|今日中
 長期|本業|D案件の立ち上げ|なし
 メモ|法人|C案件は次回に価格の話をする|なし`;
 
-const RECORDS = ['projects', 'goals', 'money', 'weights'];
+const RECORDS = ['projects', 'goals', 'money', 'weights', 'people', 'health'];
 // 控えに入れて、「すべて消す」で消すもの。settings には法人の決算月と体重の目標が入る。
 const KEPT = [...RECORDS, 'settings'];
 const WORK_AREAS = ['本業', '法人'];
 
 // ---- 保存（iPhoneの中のIndexedDBだけを使う） ----
 const opened = new Promise((resolve, reject) => {
-  const req = indexedDB.open('jibun-proto', 4);
+  const req = indexedDB.open('jibun-proto', 5);
   req.onupgradeneeded = e => {
     if (e.oldVersion < 1) req.result.createObjectStore('items', { keyPath: 'id' });
     // words: 辞書。hints: 登録の候補と、「出さない」にしたもの。
@@ -50,6 +50,8 @@ const opened = new Promise((resolve, reject) => {
     if (e.oldVersion < 3) for (const name of ['projects', 'goals', 'money', 'settings']) req.result.createObjectStore(name, { keyPath: 'id' });
     // weights: 体重。id は日付。
     if (e.oldVersion < 4) req.result.createObjectStore('weights', { keyPath: 'id' });
+    // people: 部下。面談メモなどもこの中に入れる。health: 体脂肪率、BMI、歩数。id は日付。
+    if (e.oldVersion < 5) for (const name of ['people', 'health']) req.result.createObjectStore(name, { keyPath: 'id' });
   };
   req.onsuccess = () => {
     req.result.onversionchange = () => req.result.close();
@@ -110,18 +112,19 @@ const allItems = async () => (await store('readonly', s => s.getAll()))
     || a.createdAt - b.createdAt);
 
 // ---- 画面の切り替え ----
-const VIEWS = ['today', 'work', 'project', 'report', 'own', 'settings', 'words', 'ai', 'add', 'review'];
+const VIEWS = ['today', 'work', 'project', 'person', 'report', 'own', 'settings', 'words', 'ai', 'add', 'review'];
 let view = 'today';
 let area = '本業';
 let part = '用件';
 let ownPart = '用件';
 let projects = [];
+let people = [];
 let corp = null; // 法人の決算月、税の扱い、設立日
 const projectOf = item => projects.find(p => p.id === item.project);
 
 async function show(name) {
   view = name;
-  const tab = ['project', 'report'].includes(name) ? 'work' : name;
+  const tab = ['project', 'person', 'report'].includes(name) ? 'work' : name;
   for (const v of VIEWS) $(v).hidden = v !== name;
   for (const b of document.querySelectorAll('[data-view]')) {
     if (b.dataset.view === tab && b.closest('nav')) b.setAttribute('aria-current', 'page');
@@ -134,7 +137,7 @@ async function show(name) {
 
 // 入力の途中や控えの作成中は、新しい版への切り替えを待つ。
 Update.busyWhen(() => ['add', 'review', 'words', 'settings'].includes(view)
-  || Boolean(document.querySelector('dialog[open]') || $('add-text').value.trim() || $('memo').value.trim()));
+  || Boolean(document.querySelector('dialog[open]') || ['add-text', 'memo', 'topic', 'talk'].some(id => $(id).value.trim())));
 for (const d of document.querySelectorAll('dialog')) d.addEventListener('close', () => Update.apply());
 
 // ---- 一覧の部品 ----
@@ -232,6 +235,7 @@ async function renderToday(items) {
 
   const nodes = [
     ...group('予定', [...missed, ...events].map(i => row(i, { showArea: true }))),
+    ...group('部下との面談', talksToday(today)),
     ...group('今日の仕事', work.map(i => row(i, { showArea: true })), '今日が期限の仕事はありません。'),
     ...group('期限が近い案件', projects.filter(p => !closed(p) && p.due && p.due <= soon).map(p => projectRow(p, { showArea: true }))),
     ...group('期限が近いプライベート', near.map(i => row(i))),
@@ -288,32 +292,34 @@ async function renderWork(items) {
     b.addEventListener('click', guard(async () => { area = value; await render(); }));
     return b;
   }));
-  $('parts').replaceChildren(...['用件', '案件', '数字'].map(name => {
+  if (area === '法人' && part === '部下') part = '用件';
+  $('parts').replaceChildren(...['用件', '案件', '数字', ...(area === '法人' ? [] : ['部下'])].map(name => {
     const b = el('button', { type: 'button', textContent: name, ariaPressed: String((area ? part : '用件') === name) });
     b.addEventListener('click', guard(async () => { part = name; if (name !== '用件') area = area || '本業'; await render(); }));
     return b;
   }));
   if (area && part === '案件') return renderProjects($('work-list'));
+  if (area && part === '部下') return renderPeople($('work-list'));
   if (area && part === '数字') return renderNumbers($('work-list'));
   renderArea($('work-list'), items.filter(i => (i.area || '') === area));
 }
 
 // 開いている画面に合わせて、手で入力するボタンの役割を変える。
 function setAdders() {
-  $('adders').hidden = ['report', 'add', 'review', 'settings', 'words', 'ai'].includes(view);
+  $('adders').hidden = ['person', 'report', 'add', 'review', 'settings', 'words', 'ai'].includes(view);
   const inWork = view === 'work' && area ? part : '用件';
   $('open-type').hidden = inWork === '数字';
-  const weighing = view === 'own' && ownPart === '体重';
-  $('open-type').textContent = weighing ? '体重を記録' : inWork === '案件' ? '案件を追加' : view === 'project' ? '用件を追加' : '手で入力';
+  const weighing = view === 'own' && ownPart === '健康';
+  $('open-type').textContent = weighing ? '体重を記録' : inWork === '案件' ? '案件を追加' : inWork === '部下' ? '部下を追加' : view === 'project' ? '用件を追加' : '手で入力';
 }
 
 async function renderOwn(items) {
-  $('own-parts').replaceChildren(...['用件', '体重'].map(name => {
+  $('own-parts').replaceChildren(...['用件', '健康'].map(name => {
     const b = el('button', { type: 'button', textContent: name, ariaPressed: String(ownPart === name) });
     b.addEventListener('click', guard(async () => { ownPart = name; await render(); }));
     return b;
   }));
-  if (ownPart === '体重') return renderWeight($('own-list'));
+  if (ownPart === '健康') return renderHealth($('own-list'));
   renderArea($('own-list'), items.filter(i => i.area === '個人'));
 }
 
@@ -322,11 +328,13 @@ async function render() {
   projects = (await allOf('projects')).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.createdAt - b.createdAt);
   $('date').textContent = `${now.getMonth() + 1}月${now.getDate()}日（${WEEK[now.getDay()]}）`;
   const items = await allItems();
+  people = (await allOf('people')).sort((a, b) => (a.next || '9999').localeCompare(b.next || '9999') || a.createdAt - b.createdAt);
   corp = await store('readonly', s => s.get('corp'), 'settings') || null;
   if (view === 'today') await renderToday(items);
   if (view === 'work') await renderWork(items);
   if (view === 'project') await renderProject(items);
   if (view === 'report') await renderReport();
+  if (view === 'person') await renderPerson();
   if (view === 'own') await renderOwn(items);
   if (view === 'settings') await checks();
   if (view === 'words') await renderWords(items);
@@ -420,7 +428,8 @@ function edit(item, focus) {
 // 開いている画面に合わせて、区分と日付の初めの値を入れておく。
 $('open-type').addEventListener('click', () => {
   if (view === 'work' && area && part === '案件') return newProject();
-  if (view === 'own' && ownPart === '体重') return editWeight();
+  if (view === 'work' && area && part === '部下') return newPerson();
+  if (view === 'own' && ownPart === '健康') return editWeight();
   const project = view === 'project' ? projectOf({ project: projectId }) : null;
   edit({
     id: crypto.randomUUID(),
@@ -478,10 +487,10 @@ async function remember(beforeText, afterText) {
   }
 }
 
-// 案件の名前も、登録した言葉と同じように誤変換の手がかりに使う。
+// 案件と部下の名前も、登録した言葉と同じように誤変換の手がかりに使う。
 async function vocabulary() {
   const words = await allOf('words');
-  const names = new Set(projects.filter(p => !closed(p) && p.name.length > 1).map(p => p.name));
+  const names = new Set([...projects.filter(p => !closed(p)), ...people].map(p => p.name).filter(n => n.length > 1));
   for (const w of words) names.delete(w.word);
   return [...words, ...[...names].map(word => ({ word, wrongs: [] }))];
 }
@@ -692,7 +701,8 @@ async function checks() {
     ['最後の控え', last ? shortDate(last) : 'まだありません'],
     ['保存している用件', `${counts[0]}件`],
     ['案件・目標・売上と経費', `${counts[1]}件・${counts[2]}件・${counts[3]}件`],
-    ['体重の記録', `${counts[4]}日分`],
+    ['体重・ほかの健康の記録', `${counts[4]}日分・${counts[6]}日分`],
+    ['部下のページ', `${counts[5]}人分`],
     ['辞書の言葉', `${await store('readonly', s => s.count(), 'words')}語`],
     ['ホーム画面から起動', standalone ? 'はい' : 'いいえ（Safariで開いています）'],
     ['通信なしで開く準備', ready ? 'できています' : 'まだです。一度閉じて開き直してください'],

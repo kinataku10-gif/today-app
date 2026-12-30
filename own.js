@@ -1,11 +1,18 @@
 'use strict';
 
-// 個人の画面のうち、体重の部分。
+// 個人の画面のうち、体重と健康の部分。
 
-const HEALTH_NAME = '体重の取り出し';
-const HEALTH_RECIPE = `ショートカットの名前は「${HEALTH_NAME}」。
+const HEALTH_NAME = '健康の取り出し';
+const HEALTH_RECIPE = `ショートカットの名前は「${HEALTH_NAME}」。ヘルスケアのサンプルを探し、文字にしてコピーする。
+1. 種類が「体重」のサンプルを、過去1年分、開始日の古い順に探す。1件ごとに「体重 開始日 値」を1行にする。
+2. 種類が「体脂肪率」のサンプルを、同じように探す。1件ごとに「体脂肪率 開始日 値」を1行にする。
+3. 種類が「ボディマス指数（BMI）」のサンプルを、同じように探す。1件ごとに「BMI 開始日 値」を1行にする。
+4. 種類が「歩数」のサンプルを、過去30日分、1日ごとにまとめて探す。1日ごとに「歩数 開始日 合計」を1行にする。
+5. すべての行を改行でつなぎ、「クリップボードにコピー」する。
+開始日は yyyy-MM-dd の形にする。サンプルがない種類は飛ばして続ける。ほかの操作は入れない。外部への送信はしない。`;
+const WEIGHT_RECIPE = `ショートカットの名前は「${HEALTH_NAME}」。
 1. ヘルスケアから、種類が「体重」のサンプルを、過去1年分、開始日の古い順に探す。
-2. 1件ごとに「開始日を yyyy-MM-dd の形にしたもの」、空白、「値（kg）」を1行にする。
+2. 1件ごとに「体重 開始日 値」を1行にする。開始日は yyyy-MM-dd の形にする。
 3. すべての行を改行でつなぎ、「クリップボードにコピー」する。
 ほかの操作は入れない。外部への送信はしない。`;
 
@@ -94,35 +101,53 @@ function svg(tag, attrs, ...children) {
   return node;
 }
 
-function weightChart(list, goal, today) {
-  const W = 360, H = 200, L = 36, R = 14, T = 14, B = 26;
+// 体重などの水準は線、1日ごとの量である歩数は0から始まる棒で表す。
+const METRICS = {
+  kg: { name: '体重', show: kgText },
+  fat: { name: '体脂肪率', show: n => `${n.toFixed(1)}%` },
+  bmi: { name: 'BMI', show: n => n.toFixed(1) },
+  steps: { name: '歩数', show: n => `${n.toLocaleString('ja-JP')}歩`, bars: true },
+};
+let metric = 'kg';
+
+// all は { id: 日付, v: 値 } の古い順。
+function healthChart(all, { name, show, bars }, target, today) {
+  const W = 360, H = 200, L = bars ? 48 : 36, R = 14, T = 14, B = 26;
   const end = Weight.dayNo(today);
-  const shown = range ? list.filter(w => Weight.dayNo(w.id) > end - range) : list;
+  const shown = range ? all.filter(w => Weight.dayNo(w.id) > end - range) : all;
   if (shown.length < 2) return el('p', { className: 'hint', textContent: 'この期間に2日分以上の記録があると、グラフが出ます。' });
 
-  const values = [...shown.map(w => w.kg), ...(goal ? [goal.target] : [])];
+  const values = [...shown.map(w => w.v), ...(target ? [target] : []), ...(bars ? [0] : [])];
   const low = Math.min(...values), high = Math.max(...values);
-  const step = [0.5, 1, 2, 5, 10, 20, 50].find(s => (high - low) / s <= 4) || 100;
-  const y0 = Math.floor((low - step * 0.2) / step) * step, y1 = Math.ceil((high + step * 0.2) / step) * step;
+  let step = 0.5;
+  for (let n = 0; (high - low) / step > 4; n += 1) step *= n % 3 === 1 ? 2.5 : 2;
+  const y0 = bars ? 0 : Math.floor((low - step * 0.2) / step) * step;
+  const y1 = Math.ceil((high + step * 0.2) / step) * step;
   const x0 = Weight.dayNo(shown[0].id), x1 = Weight.dayNo(shown[shown.length - 1].id);
-  const x = w => L + (Weight.dayNo(w.id) - x0) / (x1 - x0) * (W - L - R);
-  const y = kg => T + (y1 - kg) / (y1 - y0) * (H - T - B);
+  const slot = (W - L - R) / (x1 - x0 + (bars ? 1 : 0));
+  const x = w => L + (Weight.dayNo(w.id) - x0 + (bars ? 0.5 : 0)) * slot;
+  const y = v => T + (y1 - v) / (y1 - y0) * (H - T - B);
   const day = s => s.slice(5).split('-').map(Number).join('/');
-  const label = (tx, ty, text, anchor, cls = '') => svg('text', { x: tx, y: ty, 'text-anchor': anchor, class: cls }, text);
+  const label = (tx, ty, text, anchor) => svg('text', { x: tx, y: ty, 'text-anchor': anchor }, text);
 
   const first = shown[0], last = shown[shown.length - 1];
-  const chart = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `体重の変化。${day(first.id)}の${kgText(first.kg)}から${day(last.id)}の${kgText(last.kg)}まで` });
+  const chart = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${name}の変化。${day(first.id)}の${show(first.v)}から${day(last.id)}の${show(last.v)}まで` });
   for (let v = y0; v <= y1 + 1e-9; v += step) {
-    chart.append(svg('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: 'grid' }), label(L - 6, y(v) + 4, String(Math.round(v * 10) / 10), 'end'));
+    chart.append(svg('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: 'grid' }), label(L - 6, y(v) + 4, (Math.round(v * 10) / 10).toLocaleString('ja-JP'), 'end'));
   }
-  if (goal) {
-    chart.append(svg('line', { x1: L, x2: W - R, y1: y(goal.target), y2: y(goal.target), class: 'target' }),
-      label(L + 4, y(goal.target) - 5, `目標 ${goal.target.toFixed(1)}`, 'start'));
+  if (target) {
+    chart.append(svg('line', { x1: L, x2: W - R, y1: y(target), y2: y(target), class: 'target' }),
+      label(L + 4, y(target) - 5, `目標 ${target.toFixed(1)}`, 'start'));
   }
-  chart.append(label(L, H - 6, day(first.id), 'start'), label(W - R, H - 6, day(last.id), 'end'),
-    svg('polyline', { points: shown.map(w => `${x(w)},${y(w.kg)}`).join(' '), class: 'series' }));
+  chart.append(label(L, H - 6, day(first.id), 'start'), label(W - R, H - 6, day(last.id), 'end'));
+  if (bars) {
+    const wide = Math.min(20, Math.max(slot * 0.4, slot - 2));
+    for (const w of shown) chart.append(svg('rect', { x: x(w) - wide / 2, y: y(w.v), width: wide, height: y(0) - y(w.v), rx: Math.min(3, wide / 3), class: 'bar' }));
+  } else {
+    chart.append(svg('polyline', { points: shown.map(w => `${x(w)},${y(w.v)}`).join(' '), class: 'series' }));
+  }
   const cross = svg('line', { y1: T, y2: H - B, class: 'cross' });
-  const dot = svg('circle', { r: 5, class: 'dot' });
+  const dot = svg('circle', { r: bars ? 0 : 5, class: 'dot' });
   chart.append(cross, dot);
 
   // 触れた場所にいちばん近い日を、グラフの上の行に出す。
@@ -130,8 +155,8 @@ function weightChart(list, goal, today) {
   const pick = w => {
     for (const k of ['x1', 'x2']) cross.setAttribute(k, x(w));
     dot.setAttribute('cx', x(w));
-    dot.setAttribute('cy', y(w.kg));
-    read.textContent = `${w.id.replaceAll('-', '/')}　${kgText(w.kg)}`;
+    dot.setAttribute('cy', y(w.v));
+    read.textContent = `${w.id.replaceAll('-', '/')}　${show(w.v)}`;
   };
   const near = e => {
     const box = chart.getBoundingClientRect();
@@ -145,59 +170,141 @@ function weightChart(list, goal, today) {
 }
 
 // ---- ヘルスケアから取り込む ----
+// 前に取り込んだ日は新しい内容に置き換え、本人が手や声で入れた日はそのまま残す。1日1件なので二重にはならない。
+async function importHealth(text) {
+  const { kg, ...others } = Weight.parse(text, Parse.iso(new Date()));
+  if (!kg.length && !Object.values(others).some(list => list.length)) return false;
+  const added = {};
+  let changed = 0;
+
+  const weights = new Map((await allOf('weights')).map(w => [w.id, w]));
+  const puts = kg.filter(({ id, value }) => {
+    const old = weights.get(id);
+    if (!old) added.kg = (added.kg || 0) + 1;
+    const differs = old && old.from === 'health' && old.kg !== value;
+    if (differs) changed += 1;
+    return !old || differs;
+  });
+  await store('readwrite', s => { for (const { id, value } of puts) s.put({ id, kg: value, from: 'health', createdAt: Date.now() }); }, 'weights');
+
+  const days = new Map((await allOf('health')).map(d => [d.id, d]));
+  const touched = new Set();
+  for (const [key, list] of Object.entries(others)) {
+    for (const { id, value } of list) {
+      const day = days.get(id) || { id, createdAt: Date.now() };
+      if (day[key] === value) continue;
+      if (day[key] === undefined) added[key] = (added[key] || 0) + 1;
+      else changed += 1;
+      days.set(id, { ...day, [key]: value });
+      touched.add(id);
+    }
+  }
+  await store('readwrite', s => { for (const id of touched) s.put(days.get(id)); }, 'health');
+
+  localStorage.setItem('lastHealth', Parse.iso(new Date()));
+  await render();
+  const news = Weight.ITEMS.filter(i => added[i.key]).map(i => `${i.name}${added[i.key]}日分`).reverse();
+  toast([news.length && `${news.join('、')}を加えました`, changed && `${changed}日分を新しい数字に直しました`].filter(Boolean).join('。') || '新しい記録はありませんでした');
+  return true;
+}
+
 function healthImport() {
+  const last = localStorage.getItem('lastHealth');
   const note = el('p', { className: 'warn', role: 'status' });
-  const box = el('textarea', { rows: 3, ariaLabel: '取り出した体重', placeholder: '2026-01-01 70.5' });
-  return el('details', {}, el('summary', { textContent: 'ヘルスケアから取り込む' }),
-    el('p', { className: 'hint', textContent: 'iPhoneに最初から入っている「ショートカット」アプリで、体重を取り出す部品を1回だけ作ります。記録はiPhoneの外に出ません。' }),
+  const box = el('textarea', { rows: 3, ariaLabel: '取り出した記録', placeholder: '体重 2026-01-01 70.5' });
+  const unread = '記録を読み取れませんでした。ショートカットが終わってから、もう一度押してください。';
+  const paste = button('2. 貼り付けて取り込む', async () => {
+    note.textContent = '「ペースト」と出たら、それを押してください。';
+    let text;
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      note.textContent = '読めませんでした。もう一度押して、出てきた「ペースト」を押すか、下の「うまくいかないとき」の欄に貼り付けてください。';
+      return;
+    }
+    note.textContent = await importHealth(text) ? '' : unread;
+  });
+  const typed = button('この内容を取り込む', async () => { if (!await importHealth(box.value)) note.textContent = unread; });
+  const setup = el('details', { open: !last }, el('summary', { textContent: '最初の準備（1回だけ）' }),
     el('ol', { className: 'steps' },
       el('li', {}, '作り方の文をコピーします。', button('作り方の文をコピー', async () => { await navigator.clipboard.writeText(HEALTH_RECIPE); toast('コピーしました'); })),
       el('li', {}, '「ショートカット」アプリを開き、「ショートカットを説明」の欄に貼り付けて「↑」を押します。', el('a', { className: 'button', href: 'shortcuts://create-shortcut', textContent: 'ショートカットアプリを開く' })),
-      el('li', {}, 'できたものを動かします。ヘルスケアの体重を読む許可を求められたら、許可します。', button('体重を取り出す', () => launch(`shortcuts://run-shortcut?name=${encodeURIComponent(HEALTH_NAME)}`))),
-      el('li', {}, 'このアプリに戻り、下の欄を長押しして貼り付け、「取り込む」を押します。', box,
-        button('取り込む', async () => {
-          const found = Weight.parse(box.value, Parse.iso(new Date()));
-          if (!found.length) { note.textContent = '日付と体重を読み取れませんでした。1行に「2026-01-01 70.5」の形で入っているか確かめてください。'; return; }
-          const have = new Set((await allOf('weights')).map(w => w.id));
-          const fresh = found.filter(w => !have.has(w.id));
-          await store('readwrite', s => { for (const w of fresh) s.put({ ...w, createdAt: Date.now() }); }, 'weights');
-          await render();
-          toast(`${fresh.length}日分を加えました${found.length > fresh.length ? `（記録済みの${found.length - fresh.length}日分はそのままです）` : ''}`);
-        }, 'main'), note)));
+      el('li', {}, `名前が「${HEALTH_NAME}」になっているか確かめ、このアプリに戻って上の1と2を押します。ヘルスケアを読む許可を求められたら、許可します。`)));
+  return el('div', { className: 'card gap' },
+    el('p', { className: 'ask', textContent: 'ヘルスケアから取り込む' }),
+    el('p', { className: 'hint', textContent: last ? `前回は${shortDate(last)}。前回からの分もまとめて入るので、週1回で足ります。` : '体重、体脂肪率、BMIは過去1年分、歩数は過去30日分をまとめて入れます。入っていない項目は飛ばします。先に下の準備をしてください。' }),
+    el('div', { className: 'box-list' }, button('1. 記録を取り出す', () => launch(`shortcuts://run-shortcut?name=${encodeURIComponent(HEALTH_NAME)}`)), paste),
+    note, setup,
+    el('details', {}, el('summary', { textContent: 'うまくいかないとき' }),
+      el('p', { className: 'hint', textContent: '準備でうまく作れないときは、体重だけの短い作り方で作り直します。' }),
+      button('体重だけの作り方をコピー', async () => { await navigator.clipboard.writeText(WEIGHT_RECIPE); toast('コピーしました'); }, 'wide'),
+      el('p', { className: 'hint', textContent: '「2」で読めないときは、下の欄を長押しして貼り付けます。1行に「体重 2026-01-01 70.5」の形で入っていれば読めます。' }), box, typed));
 }
 
 // ---- 画面 ----
-async function renderWeight(target) {
+async function renderHealth(target) {
   const today = Parse.iso(new Date());
-  const [list, goal] = await Promise.all([weightsByDay(), store('readonly', s => s.get('weight'), 'settings')]);
-  if (!list.length) {
-    target.replaceChildren(el('p', { className: 'hint empty', textContent: 'まだ記録がありません。下の「体重を記録」から入れてください。「話して追加」で「今朝の体重は70.5キロ」と話しても記録できます。' }), healthImport());
+  const [list, days, goal] = await Promise.all([weightsByDay(), allOf('health'), store('readonly', s => s.get('weight'), 'settings')]);
+  days.sort((a, b) => a.id.localeCompare(b.id));
+  const series = {
+    kg: list.map(w => ({ id: w.id, v: w.kg })),
+    ...Object.fromEntries(['fat', 'bmi', 'steps'].map(k => [k, days.filter(d => d[k] !== undefined).map(d => ({ id: d.id, v: d[k] }))])),
+  };
+  const have = Object.keys(METRICS).filter(k => series[k].length);
+  if (!have.length) {
+    target.replaceChildren(el('p', { className: 'hint empty', textContent: 'まだ記録がありません。体重計などの記録をヘルスケアから取り込みます。体重を手で入れるときは、下の「体重を記録」を押してください。' }), healthImport());
     return;
   }
-  const last = list[list.length - 1];
-  const prev = list[list.length - 2];
-  const ranges = el('div', { className: 'tabs', role: 'group', ariaLabel: 'グラフの期間' }, ...RANGES.map(([days, name]) => {
-    const b = button(name, () => { range = days; return render(); });
-    b.ariaPressed = String(range === days);
+  if (!have.includes(metric)) metric = have[0];
+  const choose = (name, options, now, pick) => el('div', { className: 'tabs', role: 'group', ariaLabel: name }, ...options.map(([value, text]) => {
+    const b = button(text, () => { pick(value); return render(); });
+    b.ariaPressed = String(now === value);
     return b;
   }));
-  const rows = list.map((w, n) => line({
-    title: kgText(w.kg),
-    meta: [w.id.replaceAll('-', '/'), n && `前回から${signed(w.kg - list[n - 1].kg)}`].filter(Boolean).join('・'),
-    open: () => editWeight(w),
-  })).reverse();
-  target.replaceChildren(
-    el('p', { className: 'figure', textContent: `${kgText(last.kg)} ` },
+
+  const nodes = [];
+  if (list.length) {
+    const last = list[list.length - 1];
+    const prev = list[list.length - 2];
+    nodes.push(el('p', { className: 'figure', textContent: `${kgText(last.kg)} ` },
       el('span', { className: 'meta', textContent: [shortDate(last.id), prev && `前回から${signed(last.kg - prev.kg)}`].filter(Boolean).join('・') })),
-    goal ? weightGoalCard(goal, list, today) : button('目標の体重と期限を決める', () => editWeightGoal(null, list), 'wide'),
-    ranges, weightChart(list, goal, today),
-    el('details', {}, el('summary', { textContent: `これまでの記録（${list.length}日分）` }), el('div', { className: 'list' }, ...rows)),
-    healthImport());
+    goal ? weightGoalCard(goal, list, today) : button('目標の体重と期限を決める', () => editWeightGoal(null, list), 'wide'));
+  }
+  const cells = have.filter(k => k !== 'kg').map(k => {
+    const all = series[k];
+    const last = all[all.length - 1];
+    if (k !== 'steps') return [`${METRICS[k].name}・${shortDate(last.id)}`, METRICS[k].show(last.v)];
+    // 今日はまだ途中なので、平均に入れない。
+    const week = all.filter(d => d.id < today && d.id >= Parse.iso(Parse.addDays(new Date(), -7)));
+    return week.length
+      ? ['歩数・昨日までの7日の平均', METRICS.steps.show(Math.round(week.reduce((t, d) => t + d.v, 0) / week.length))]
+      : [`歩数・${shortDate(last.id)}`, METRICS.steps.show(last.v)];
+  });
+  if (cells.length) {
+    nodes.push(el('div', { className: 'sums gap' }, ...cells.map(([name, v]) => el('div', {}, el('span', { className: 'meta', textContent: name }), el('strong', { textContent: v })))));
+  }
+  if (have.length > 1) nodes.push(choose('グラフの項目', have.map(k => [k, METRICS[k].name]), metric, k => { metric = k; }));
+  nodes.push(choose('グラフの期間', RANGES, range, n => { range = n; }),
+    healthChart(series[metric], METRICS[metric], metric === 'kg' && goal ? goal.target : 0, today), healthImport());
+  const past = metric === 'kg'
+    ? list.map((w, n) => line({
+      title: kgText(w.kg),
+      meta: [w.id.replaceAll('-', '/'), n && `前回から${signed(w.kg - list[n - 1].kg)}`].filter(Boolean).join('・'),
+      open: () => editWeight(w),
+    }))
+    : series[metric].map(d => el('div', { className: 'item plain' }, el('span', { textContent: METRICS[metric].show(d.v) }), el('span', { className: 'meta', textContent: d.id.replaceAll('-', '/') })));
+  nodes.push(el('details', {}, el('summary', { textContent: `これまでの${METRICS[metric].name}（${past.length}日分）` }), el('div', { className: 'list' }, ...past.reverse())));
+  target.replaceChildren(...nodes);
 }
 
-// 目標があるのに今日の記録がないときだけ、「今日」に入口を出す。
+// 「今日」に出す入口。取り込みを使っていれば7日ごとに取り込みを、使っていなければ目標がある間だけ記録を勧める。
 async function weightPrompt() {
   const today = Parse.iso(new Date());
+  const last = localStorage.getItem('lastHealth');
+  if (last) {
+    if (last > Parse.iso(Parse.addDays(new Date(), -7))) return [];
+    return [button('ヘルスケアから取り込む', () => { ownPart = '健康'; return show('own'); }, 'wide')];
+  }
   const [goal, done] = await Promise.all([
     store('readonly', s => s.get('weight'), 'settings'), store('readonly', s => s.get(today), 'weights')]);
   return goal && goal.to >= today && !done ? [button('今日の体重を記録', () => editWeight(), 'wide')] : [];

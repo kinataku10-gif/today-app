@@ -9,6 +9,7 @@ const SOURCES = {
   sales: '売上の記録から計算する',
   profit: '売上から経費を引いて計算する',
 };
+const RATES = Array.from({ length: 11 }, (_, n) => [String(n * 10), `${n * 10}%`]);
 const isAuto = goal => goal.source === 'sales' || goal.source === 'profit';
 const closed = p => p.state === '終わり';
 
@@ -66,15 +67,19 @@ let projectId = '';
 
 function editProject(p) {
   const d = { ...p };
+  const owner = select('担当', [['', '決めていない'], ...people.map(x => [x.id, x.name])], personOf(d.owner) ? d.owner : '', v => { d.owner = v; });
+  const setOwner = () => { owner.hidden = !people.length || d.area !== '本業'; };
+  setOwner();
   openForm(p.createdAt ? '案件を直す' : '案件を追加', [
     input('案件の名前', 'text', d.name, v => { d.name = v; }),
     el('div', { className: 'fields' },
-      select('区分', WORK_AREAS.map(a => [a, a]), d.area, v => { d.area = v; }),
+      select('区分', WORK_AREAS.map(a => [a, a]), d.area, v => { d.area = v; setOwner(); }),
       select('既存か新規か', [['既存', '既存'], ['新規', '新規']], d.type, v => { d.type = v; }),
       select('状況', STATES.map(s => [s, s]), d.state, v => { d.state = v; }),
-      select('進み具合', Array.from({ length: 11 }, (_, n) => [String(n * 10), `${n * 10}%`]), String(d.rate), v => { d.rate = Number(v); }),
-      input('期限', 'date', d.due, v => { d.due = v; })),
+      select('進み具合', RATES, String(d.rate), v => { d.rate = Number(v); }),
+      input('期限', 'date', d.due, v => { d.due = v; }), owner),
   ], async () => {
+    if (d.area !== '本業') d.owner = '';
     d.name = d.name.trim();
     if (!d.name) return '案件の名前を入れてください';
     // 区分を変えたら、つながっている用件も同じ区分にそろえる。
@@ -148,7 +153,7 @@ async function renderProject(items) {
   const live = mine.filter(i => !i.done);
   const done = mine.filter(i => i.done);
   $('project-name').textContent = p.name;
-  $('project-meta').textContent = [p.area, p.type, p.state, p.due && `期限 ${shortDate(p.due)}`].filter(Boolean).join('・');
+  $('project-meta').textContent = [p.area, p.type, p.state, personOf(p.owner) && `担当 ${personOf(p.owner).name}`, p.due && `期限 ${shortDate(p.due)}`].filter(Boolean).join('・');
   $('project-rate').replaceChildren(bar(p.rate, 100, '進み具合'), el('span', { textContent: `${p.rate}%` }));
   const memos = [...p.log].sort((a, b) => b.on.localeCompare(a.on)).map(m => line({ title: m.text, meta: shortDate(m.on), open: () => editMemo(p, m) }));
   $('memo-list').replaceChildren(...(memos.length ? [el('div', { className: 'list' }, ...memos)] : []));
