@@ -90,7 +90,7 @@ nav button[aria-current] { color: var(--accent); font-weight: 700; }
 .unsorted { border-bottom: 1px solid var(--line); }
 .unsorted:last-child, .unsorted .item { border-bottom: 0; }
 .sorts { display: flex; gap: 8px; padding: 0 14px 12px; }
-.sorts button { flex: 1; padding: 6px; }
+.sorts button { flex: 1; padding: 6px; white-space: nowrap; }
 .steps { padding-left: 1.4em; }
 .steps > li { margin-bottom: 20px; }
 .steps button, .steps a.button { width: 100%; margin-top: 8px; }

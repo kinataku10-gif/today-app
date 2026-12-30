@@ -243,7 +243,7 @@ async function renderToday(items) {
     ...group('今日の仕事', work.map(i => row(i, { showArea: true })), '今日が期限の仕事はありません。'),
     ...group('期限が近い案件', projects.filter(p => !closed(p) && p.due && p.due <= soon).map(p => projectRow(p, { showArea: true }))),
     ...group('期限が近い工程', stagesSoon(today, soon)),
-    ...group('資格の勉強', studyToday(today)),
+    ...studyToday(today),
     ...group('期限が近いプライベート', near.map(i => row(i))),
     ...group('長期の仕事の次の一歩', long.map(i => stepRow(i, { showArea: true }))),
   ];

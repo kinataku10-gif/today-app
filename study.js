@@ -38,7 +38,29 @@ const Study = (() => {
     const back = { 昨日: 1, きのう: 1, 一昨日: 2, おととい: 2 }[m[1]] || 0;
     return { on: Parse.iso(Parse.addDays(new Date(`${today}T00:00`), -back)), min, name: m[2] || '' };
   }
-  return { minutes, show, monday, time, reached, daysLeft, pace, spoken };
+  // 「2027-01-04〜2027-01-30 過去問を中心に 平日60分 土日2時間」を、期間の計画として読む。読めないときは null。
+  function phase(line) {
+    const s = line.normalize('NFKC').replace(/^\s*[-*・]\s*/, '').trim();
+    const date = '(\\d{4})[-/年](\\d{1,2})[-/月](\\d{1,2})日?';
+    const m = s.match(new RegExp(`^${date}\\s*(?:[〜~–−ー-]|から)\\s*${date}(?:まで)?[\\s、:]+(.+)$`));
+    if (!m) return null;
+    const iso = (y, mo, d) => {
+      const x = new Date(+y, mo - 1, +d);
+      return x.getMonth() === mo - 1 && x.getDate() === +d ? Parse.iso(x) : '';
+    };
+    const from = iso(m[1], m[2], m[3]), to = iso(m[4], m[5], m[6]);
+    if (!from || !to || to < from) return null;
+    const time = {};
+    const text = m[7].replace(/(平日|土日|休日)\s*((?:\d+(?:\.\d+)?時間半?)?(?:\d+分)?)/g, (all, day, long) => {
+      if (!long) return all;
+      time[day === '平日' ? 'weekday' : 'weekend'] = minutes(long);
+      return ' ';
+    }).replace(/[\s、,]+$/, '').replace(/\s+/g, ' ').trim();
+    return text ? { from, to, text, weekday: time.weekday || 0, weekend: time.weekend || 0 } : null;
+  }
+  const phaseOn = (s, day) => (s.phases || []).filter(p => p.from <= day && p.to >= day).sort((a, b) => a.from.localeCompare(b.from));
+  const target = (s, day) => phaseOn(s, day).reduce((t, p) => t + ([0, 6].includes(new Date(`${day}T00:00`).getDay()) ? p.weekend : p.weekday), 0);
+  return { phase, phaseOn, target, minutes, show, monday, time, reached, daysLeft, pace, spoken };
 })();
 
 const STUDY_STATES = ['勉強中', '休み中', '合格', '終わり'];
@@ -56,7 +78,7 @@ const textBox = (name, value, placeholder, onChange, inputMode = '') => {
 const whole = text => { const n = Numbers.read(String(text)); return n !== null && n >= 0 && Number.isInteger(n) ? n : null; };
 
 function editStudy(s) {
-  const d = s ? { ...s } : { id: crypto.randomUUID(), name: '', exam: '', sure: true, applyFrom: '', applyTo: '', applied: false, result: '', hours: 0, state: '勉強中', units: [], logs: [] };
+  const d = s ? { ...s } : { id: crypto.randomUUID(), name: '', exam: '', sure: true, applyFrom: '', applyTo: '', applied: false, result: '', hours: 0, state: '勉強中', units: [], logs: [], phases: [] };
   let hours = d.hours ? String(d.hours) : '';
   openForm(s ? '資格を直す' : '資格を追加', [
     textBox('資格の名前（決まっていなければ空のまま）', d.name, '例：○○検定2級', v => { d.name = v; }),
@@ -154,6 +176,75 @@ function editLog(s, l) {
   if (!l) $('form-body').querySelector('input').focus();
 }
 
+// ---- 期間ごとの計画 ----
+function editPhase(s, p) {
+  const d = { id: crypto.randomUUID(), from: Parse.iso(new Date()), to: '', text: '', ...p };
+  const time = { weekday: p && p.weekday ? Study.show(p.weekday) : '', weekend: p && p.weekend ? Study.show(p.weekend) : '' };
+  openForm(p ? '計画を直す' : '計画を追加', [
+    textBox('この期間にやること', d.text, '例：過去問を中心に', v => { d.text = v; }),
+    el('div', { className: 'fields' },
+      input('始める日', 'date', d.from, v => { d.from = v; }),
+      input('終える日', 'date', d.to, v => { d.to = v; }),
+      textBox('平日の目安', time.weekday, '例：1時間', v => { time.weekday = v; }),
+      textBox('土日の目安', time.weekend, '例：2時間', v => { time.weekend = v; })),
+  ], async () => {
+    if (!d.text.trim()) return 'やることを入れてください';
+    if (!d.from || !d.to || d.to < d.from) return '始める日と終える日を確かめてください';
+    const [weekday, weekend] = [time.weekday, time.weekend].map(t => (t.trim() ? Study.minutes(t) : 0));
+    if (weekday === null || weekend === null) return '目安の時間は、60 や 1時間半 のように入れてください';
+    await saveStudy(withEntry({ phases: [], ...s }, 'phases', { ...d, text: d.text.trim(), weekday, weekend }));
+  }, p && (() => saveStudy(without(s, 'phases', p.id))));
+}
+
+function editPhases(s) {
+  let text = '';
+  openForm('計画をまとめて追加', [
+    textArea('1行に1つずつ', text, v => { text = v; }, 8),
+    el('p', { className: 'hint', textContent: '例：「2027-04-01〜2027-04-30 テキストを1周 平日1時間 土日2時間」。目安の時間は書かなくてもかまいません。' }),
+  ], async () => {
+    const lines = text.split(/\r?\n/).filter(l => l.trim());
+    const read = lines.map(Study.phase);
+    const bad = read.indexOf(null);
+    if (!lines.length) return '計画を入れてください';
+    if (bad >= 0) return `${bad + 1}行目を読み取れません。日付と、やることを確かめてください`;
+    const key = p => [p.from, p.to, p.text].join('|');
+    const have = new Set((s.phases || []).map(key));
+    const fresh = read.filter(p => !have.has(key(p)) && have.add(key(p))).map(p => ({ id: crypto.randomUUID(), ...p }));
+    if (!fresh.length) return '新しく足すものがありません';
+    await saveStudy({ ...s, phases: [...(s.phases || []), ...fresh] });
+  });
+}
+
+function phaseNodes(s, today) {
+  const row = p => line({
+    title: p.text,
+    meta: [`${shortDate(p.from)}〜${shortDate(p.to)}`, p.from <= today && p.to >= today && '今はここ',
+      p.weekday && `平日${Study.show(p.weekday)}`, p.weekend && `土日${Study.show(p.weekend)}`].filter(Boolean).join('・'),
+    open: () => editPhase(s, p),
+  });
+  const all = [...(s.phases || [])].sort((a, b) => a.from.localeCompare(b.from));
+  return [
+    ...group('計画', all.filter(p => p.to >= today).map(row), '「いつからいつまで、何をするか」を入れると、その日にやることが「今日」に出ます。'),
+    ...fold('終わった計画', all.filter(p => p.to < today).map(row)),
+    el('div', { className: 'row' }, button('計画を1つ追加', () => editPhase(s)), button('まとめて追加', () => editPhases(s))),
+  ];
+}
+
+// 1回押すだけで、今日の勉強時間を残す。押し間違いは、知らせの出ている間でなくても記録から消せる。
+function quickLog(s) {
+  return el('div', { className: 'sorts' }, ...[15, 30, 60].map(min => {
+    const b = button(`＋${min}分`, async () => {
+      const today = Parse.iso(new Date());
+      const now = await store('readonly', x => x.get(s.id), 'studies');
+      await saveStudy(withEntry(now, 'logs', { id: crypto.randomUUID(), on: today, min, unit: '', count: 0, text: '' }));
+      await render();
+      toast(`${studyName(s)}に${min}分を記録しました。間違えたときは「勉強の記録」から消せます`);
+    });
+    b.ariaLabel = `${studyName(s)}に${min}分を記録`;
+    return b;
+  }));
+}
+
 const currentStudy = () => studies.find(s => s.id === studyId) || activeStudies()[0] || studies[0];
 const addStudyLog = () => { const s = currentStudy(); return s ? editLog(s) : editStudy(); };
 
@@ -199,6 +290,14 @@ function renderStudy(target) {
   }
   nodes.push(button('名前・日程・目標の時間を直す', () => editStudy(s), 'wide'));
 
+  if (s.state === '勉強中') {
+    const g = Study.target(s, today), d = Study.time(s, today, today);
+    nodes.push(...group('今日', [el('div', { className: 'unsorted' }, el('div', { className: 'item plain' },
+      el('span', { textContent: Study.phaseOn(s, today).map(p => p.text).join('、') || '勉強した時間' }),
+      el('span', { className: 'meta', textContent: g ? `${Study.show(d)}／目安${Study.show(g)}` : Study.show(d) })), quickLog(s))]));
+  }
+  nodes.push(...phaseNodes(s, today));
+
   const units = s.units.map(u => {
     const n = Study.reached(s, u);
     const left = u.total - n;
@@ -226,22 +325,26 @@ function renderStudy(target) {
   target.replaceChildren(...nodes);
 }
 
-// 勉強中の資格を「今日」に1行で出す。
+// 「今日」に、その日にやることと、時間を残すボタンを出す。計画がまだ先の資格は、申込の知らせがあるときだけ出す。
 function studyToday(today) {
-  return activeStudies().map(s => {
-    const days = Study.daysLeft(s, today);
-    const done = Study.time(s, today, today);
-    const apply = applyState(s, today);
-    return line({
+  const list = activeStudies().map(s => ({
+    s, apply: applyState(s, today), phases: Study.phaseOn(s, today), goal: Study.target(s, today), done: Study.time(s, today, today), days: Study.daysLeft(s, today),
+  })).filter(x => x.phases.length || x.done || (x.apply && x.apply.alert) || !(x.s.phases || []).length);
+  const goal = list.reduce((t, x) => t + x.goal, 0);
+  const done = list.reduce((t, x) => t + x.done, 0);
+  const nodes = list.map(({ s, apply, phases, goal: g, done: d, days }) => {
+    const node = line({
+      title: phases.length ? phases.map(p => p.text).join('、') : studyName(s),
       late: Boolean(apply && apply.late),
-      title: studyName(s),
-      meta: [apply && apply.alert, days === null ? '試験日は未定' : days > 0 ? `試験まであと${days}日${s.sure ? '' : '（見込み）'}` : days === 0 ? '今日が試験日' : '試験日を過ぎています',
-        done ? `今日は${Study.show(done)}` : `今週は${Study.show(Study.time(s, Study.monday(today)))}`,
-        // 今日の分を足しても目安が動かないように、今日の記録を除いた残りから出す。
-        s.hours && days > 0 && s.hours * 60 > Study.time(s) - done && `1日の目安 ${Study.show(Math.ceil((s.hours * 60 - Study.time(s) + done) / days))}`].filter(Boolean).join('・'),
+      meta: [apply && apply.alert, phases.length && studyName(s),
+        days === null ? '試験日は未定' : days > 0 ? `試験まであと${days}日${s.sure ? '' : '（見込み）'}` : days === 0 ? '今日が試験日' : '試験日を過ぎています',
+        g ? `${Study.show(d)}／目安${Study.show(g)}` : d ? `今日は${Study.show(d)}` : `今週は${Study.show(Study.time(s, Study.monday(today)))}`].filter(Boolean).join('・'),
       open: guard(() => { ownPart = '勉強'; studyId = s.id; return show('own'); }),
     });
+    if (g) node.querySelector('.body').append(bar(d, g, '今日の勉強時間'));
+    return el('div', { className: 'unsorted' }, node, quickLog(s));
   });
+  return group(goal ? `今日の勉強（${Study.show(done)}／目安${Study.show(goal)}）` : '資格の勉強', nodes);
 }
 
 // 話した勉強の記録。資格の名前が合うものを選び、合わなければメモに残す。
