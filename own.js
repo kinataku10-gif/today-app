@@ -8,13 +8,15 @@ const HEALTH_RECIPE = `ショートカットの名前は「${HEALTH_NAME}」。�
 2. 種類が「体脂肪率」のサンプルを、同じように探す。1件ごとに「体脂肪率 開始日 値」を1行にする。
 3. 種類が「ボディマス指数（BMI）」のサンプルを、同じように探す。1件ごとに「BMI 開始日 値」を1行にする。
 4. 種類が「歩数」のサンプルを、過去30日分、1日ごとにまとめて探す。1日ごとに「歩数 開始日 合計」を1行にする。
-5. すべての行を改行でつなぎ、「クリップボードにコピー」する。
+5. すべての行を改行でつなぎ、「クリップボードにコピー」する。コピーの設定は「ローカルのみ」をオンにして、ほかのデバイスと共有しない。
 開始日は yyyy-MM-dd の形にする。サンプルがない種類は飛ばして続ける。ほかの操作は入れない。外部への送信はしない。`;
 const WEIGHT_RECIPE = `ショートカットの名前は「${HEALTH_NAME}」。
 1. ヘルスケアから、種類が「体重」のサンプルを、過去1年分、開始日の古い順に探す。
 2. 1件ごとに「体重 開始日 値」を1行にする。開始日は yyyy-MM-dd の形にする。
-3. すべての行を改行でつなぎ、「クリップボードにコピー」する。
+3. すべての行を改行でつなぎ、「クリップボードにコピー」する。コピーの設定は「ローカルのみ」をオンにして、ほかのデバイスと共有しない。
 ほかの操作は入れない。外部への送信はしない。`;
+// すでに作ったショートカットを、「変更を説明」の欄で直すための文。
+const LOCAL_FIX = '「クリップボードにコピー」の「ローカルのみ」をオンにして、ほかのデバイスと共有しないようにする。ほかの操作は変えない。';
 
 const kgText = n => `${n.toFixed(1)}kg`;
 const signed = n => `${n > 0 ? '+' : n < 0 ? '−' : '±'}${Math.abs(n).toFixed(1)}kg`;
@@ -222,14 +224,24 @@ function healthImport() {
       note.textContent = '読めませんでした。もう一度押して、出てきた「ペースト」を押すか、下の「うまくいかないとき」の欄に貼り付けてください。';
       return;
     }
-    note.textContent = await importHealth(text) ? '' : unread;
+    if (!await importHealth(text)) {
+      note.textContent = unread;
+      return;
+    }
+    // 取り込んだ記録をクリップボードに残さない。上書きできなくても、取り込みは済んでいる。
+    await navigator.clipboard.writeText('取り込み済み').catch(() => {});
   });
   const typed = button('この内容を取り込む', async () => { if (!await importHealth(box.value)) note.textContent = unread; });
   const setup = el('details', { open: !last }, el('summary', { textContent: '最初の準備（1回だけ）' }),
     el('ol', { className: 'steps' },
       el('li', {}, '作り方の文をコピーします。', button('作り方の文をコピー', async () => { await navigator.clipboard.writeText(HEALTH_RECIPE); toast('コピーしました'); })),
       el('li', {}, '「ショートカット」アプリを開き、「ショートカットを説明」の欄に貼り付けて「↑」を押します。', el('a', { className: 'button', href: 'shortcuts://create-shortcut', textContent: 'ショートカットアプリを開く' })),
-      el('li', {}, `名前が「${HEALTH_NAME}」になっているか確かめ、このアプリに戻って上の1と2を押します。ヘルスケアを読む許可を求められたら、許可します。`)));
+      el('li', {}, `できたものの名前が「${HEALTH_NAME}」になっているか確かめます。「編集」を押し、「クリップボードにコピー」の「ローカルのみ」がオンなら、コピーした記録はこのiPhoneだけに残ります。オフのままだと、同じApple Accountで使っている近くのMacなどでも貼り付けられます。`,
+        el('span', { className: 'hint', textContent: '「URLの内容を取得」「モデルを使用」やメール、メッセージ、共有の操作が入っていたら、記録が外に出るおそれがあります。動かさずに、その操作を消してください。' }),
+        button('「ローカルのみ」に直す文をコピー', async () => { await navigator.clipboard.writeText(LOCAL_FIX); toast('コピーしました。ショートカットの「変更を説明」に貼り付けます'); })),
+      el('li', {}, '「設定」アプリで「アプリ」→「ショートカット」→「詳細」を開き、「大量のデータの共有を許可」をオンにします。オフだと、途中で「許可されていません」と出て止まります。',
+        el('span', { className: 'hint', textContent: 'この設定は、ほかのショートカットにも効きます。「アプリ」が見当たらないときは、「設定」の中の「ショートカット」を探してください。' })),
+      el('li', {}, 'このアプリに戻り、上の1と2を押します。ヘルスケアを読む許可を求められたら、許可します。')));
   return el('div', { className: 'card gap' },
     el('p', { className: 'ask', textContent: 'ヘルスケアから取り込む' }),
     el('p', { className: 'hint', textContent: last ? `前回は${shortDate(last)}。前回からの分もまとめて入るので、週1回で足ります。` : '体重、体脂肪率、BMIは過去1年分、歩数は過去30日分をまとめて入れます。入っていない項目は飛ばします。先に下の準備をしてください。' }),
