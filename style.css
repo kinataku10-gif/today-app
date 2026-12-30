@@ -161,3 +161,7 @@ tbody tr:last-child > * { border-bottom: 0; }
 .head .title { font-weight: 600; }
 .inset { padding: 8px 14px; margin: 0; }
 #own-list .meta { white-space: pre-wrap; }
+.week-row { display: block; padding: 10px 14px; }
+.week-row .plain { display: flex; padding: 0; }
+.shares { margin-top: 8px; }
+.shares > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 4px 0; }

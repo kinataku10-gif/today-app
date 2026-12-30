@@ -122,6 +122,7 @@ let ownPart = '用件';
 let projects = [];
 let people = [];
 let studies = [];
+let studyLimit = null; // 1日に勉強できる上限（分）
 let corp = null; // 法人の決算月、税の扱い、設立日
 const projectOf = item => projects.find(p => p.id === item.project);
 
@@ -341,6 +342,7 @@ async function render() {
   const items = await allItems();
   people = (await allOf('people')).sort((a, b) => (a.next || '9999').localeCompare(b.next || '9999') || a.createdAt - b.createdAt);
   studies = (await allOf('studies')).sort((a, b) => (a.exam || '9999').localeCompare(b.exam || '9999') || a.createdAt - b.createdAt);
+  studyLimit = await store('readonly', s => s.get('study'), 'settings') || null;
   corp = await store('readonly', s => s.get('corp'), 'settings') || null;
   if (view === 'today') await renderToday(items);
   if (view === 'work') await renderWork(items);
