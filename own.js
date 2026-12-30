@@ -95,7 +95,10 @@ function weightGoalCard(goal, list, today) {
 
 // ---- グラフ ----
 const RANGES = [[30, '30日'], [90, '90日'], [0, 'すべて']];
-let range = 90;
+let range = null; // 本人が選ぶまでは、記録が入る長さを自動で選ぶ。
+const inRange = (all, days, today) => (days ? all.filter(w => Weight.dayNo(w.id) > Weight.dayNo(today) - days) : all);
+// 90日に7日分もなく、それより前に記録があるなら、すべてを出す。
+const autoRange = (all, today) => (inRange(all, 90, today).length < Math.min(7, all.length) ? 0 : 90);
 
 function svg(tag, attrs, ...children) {
   const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -114,11 +117,12 @@ const METRICS = {
 let metric = 'kg';
 
 // all は { id: 日付, v: 値 } の古い順。
-function healthChart(all, { name, show, bars }, target, today) {
+function healthChart(all, { name, show, bars }, target, today, days) {
   const W = 360, H = 200, L = bars ? 48 : 36, R = 14, T = 14, B = 26;
-  const end = Weight.dayNo(today);
-  const shown = range ? all.filter(w => Weight.dayNo(w.id) > end - range) : all;
-  if (shown.length < 2) return el('p', { className: 'hint', textContent: 'この期間に2日分以上の記録があると、グラフが出ます。' });
+  const shown = inRange(all, days, today);
+  const older = all.length - shown.length;
+  const rest = older ? `これより前の${older}日分は、「すべて」を押すと出ます。` : '';
+  if (shown.length < 2) return el('p', { className: 'hint', textContent: `この期間に2日分以上の記録があると、グラフが出ます。${rest}` });
 
   const values = [...shown.map(w => w.v), ...(target ? [target] : []), ...(bars ? [0] : [])];
   const low = Math.min(...values), high = Math.max(...values);
@@ -130,7 +134,9 @@ function healthChart(all, { name, show, bars }, target, today) {
   const slot = (W - L - R) / (x1 - x0 + (bars ? 1 : 0));
   const x = w => L + (Weight.dayNo(w.id) - x0 + (bars ? 0.5 : 0)) * slot;
   const y = v => T + (y1 - v) / (y1 - y0) * (H - T - B);
-  const day = s => s.slice(5).split('-').map(Number).join('/');
+  // 年をまたぐときは年も出す。「12/29〜12/30」が2日間なのか1年なのか分からなくなるため。
+  const years = shown[0].id.slice(0, 4) !== shown[shown.length - 1].id.slice(0, 4);
+  const day = s => (years ? s : s.slice(5)).split('-').map(Number).join('/');
   const label = (tx, ty, text, anchor) => svg('text', { x: tx, y: ty, 'text-anchor': anchor }, text);
 
   const first = shown[0], last = shown[shown.length - 1];
@@ -169,7 +175,7 @@ function healthChart(all, { name, show, bars }, target, today) {
   chart.addEventListener('pointermove', near);
   chart.addEventListener('pointerdown', near);
   pick(last);
-  return el('div', { className: 'chart' }, read, chart);
+  return el('div', { className: 'chart' }, read, chart, el('p', { className: 'hint', textContent: `${shown.length}日分の記録を表示しています。${rest}` }));
 }
 
 // ---- ヘルスケアから取り込む ----
@@ -331,8 +337,9 @@ async function renderHealth(target) {
     nodes.push(el('div', { className: 'sums gap' }, ...cells.map(([name, v]) => el('div', {}, el('span', { className: 'meta', textContent: name }), el('strong', { textContent: v })))));
   }
   if (have.length > 1) nodes.push(choose('グラフの項目', have.map(k => [k, METRICS[k].name]), metric, k => { metric = k; }));
-  nodes.push(choose('グラフの期間', RANGES, range, n => { range = n; }),
-    healthChart(series[metric], METRICS[metric], metric === 'kg' && goal ? goal.target : 0, today), healthImport());
+  const span = range ?? autoRange(series[metric], today);
+  nodes.push(choose('グラフの期間', RANGES, span, n => { range = n; }),
+    healthChart(series[metric], METRICS[metric], metric === 'kg' && goal ? goal.target : 0, today, span), healthImport());
   const past = metric === 'kg'
     ? list.map((w, n) => line({
       title: kgText(w.kg),
@@ -340,7 +347,9 @@ async function renderHealth(target) {
       open: () => editWeight(w),
     }))
     : series[metric].map(d => el('div', { className: 'item plain' }, el('span', { textContent: METRICS[metric].show(d.v) }), el('span', { className: 'meta', textContent: d.id.replaceAll('-', '/') })));
-  nodes.push(el('details', {}, el('summary', { textContent: `これまでの${METRICS[metric].name}（${past.length}日分）` }), el('div', { className: 'list' }, ...past.reverse())));
+  const [oldest, newest] = [series[metric][0], series[metric][past.length - 1]].map(d => d.id.replaceAll('-', '/'));
+  nodes.push(el('details', {}, el('summary', { textContent: `これまでの${METRICS[metric].name}（${past.length}日分）` }),
+    el('p', { className: 'hint', textContent: `${oldest}から${newest}までの記録です。日付ごとに1件ずつ、新しい順に並んでいます。` }), el('div', { className: 'list' }, ...past.reverse())));
   target.replaceChildren(...nodes);
 }
 

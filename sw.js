@@ -1,9 +1,9 @@
 'use strict';
 
 // この2行は release.js が書き換える。手では直さない。
-const VERSION = 'app-16';
+const VERSION = 'app-17';
 const HASHES = {
-  "index.html": "b06bdb7358bc78de8808b2beb294ed8fb2053b18f1a2b675a8b725d00fa40e2b",
+  "index.html": "18297122605a3d317d13d327c6b3f86a6a8138e8af4188439d423f7f6eae5ee8",
   "style.css": "a65bd39fbbd4e696dc4be4cea6c335ce6ab77e29ec1b29a2147ffc7d19cd10d4",
   "parse.js": "6a5d0b3e2888c3a2f22cc7ef8a5e3f893b7506a588cb455c249d0644c2da4134",
   "words.js": "a280e7888c3d368aab8a387a6e3c252c3ada183bfeee4e6040ec85b20aba8c0f",
@@ -13,7 +13,7 @@ const HASHES = {
   "app.js": "18069e8e5706c0caaf1f3fe050d0676802587873673e1646697747d478d43366",
   "work.js": "0d89e4b978ef7e52e1bd25c0c16452545a15d2bc738aad479dc80ede932d7dab",
   "people.js": "deca1845cb1b591628a23e91be9c4ba313afafd8235f7614da86b8736d36f507",
-  "own.js": "e1a0514ee162222d84629166dd92cc51b29bee977678917d3f61f7246fd9782e",
+  "own.js": "8d6a480dc0d1368da3333d87a90e47b3374e97c4b52b07bf9074401e09a9f520",
   "update.js": "49299621b6a230e224ef3253f61e6dedebd8428c3950061dd6b80a2c5d641c25",
   "manifest.webmanifest": "b1246567a6ac7f6cdc686f2aeb8b3bb08abf448723968c2327f0a9699a3bd00c",
   "icon-180.png": "04a6f87b3099c83e779744253261007635ed7fd0d2d557a69e3e188844db0965",
