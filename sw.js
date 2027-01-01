@@ -1,20 +1,21 @@
 'use strict';
 
 // この2行は release.js が書き換える。手では直さない。
-const VERSION = 'app-21';
+const VERSION = 'app-22';
 const HASHES = {
-  "index.html": "534fb9a326ca9b1addc8277b75046d4f7248d9a30ee91e1673a1199c6493c82a",
+  "index.html": "cd957c1fd6e3dac071b8f2dc6285b07e0d8fd4b23b8bb1b36cd642540f3ce145",
   "style.css": "4dc258ffe7a7dd1e576b80d605bf221ae414d878574e90d554264640a2a50933",
   "parse.js": "8236e7ea9a7ba5e54431becdd1d02847c586e1b3817888c13ef1b03efd57ab62",
   "words.js": "a280e7888c3d368aab8a387a6e3c252c3ada183bfeee4e6040ec85b20aba8c0f",
   "backup.js": "ddeba1a1ef6324d4710baf339b7135e6b9f77cc275617b4b3f47b2ee1e7a2371",
   "numbers.js": "f6b0ed01e593681fd8c0591064f5c789c7b201dfcdfade6974adbe248d41f64f",
   "weight.js": "560461ebe9708759d89868750ab9729c394f2edb44e48b139ff932a08130599c",
-  "app.js": "fb1dce2f6e7e246f128191db20154df3957d51700550a084a1dbe9965cb99640",
-  "work.js": "6ad1e9c122b516c7a3b0aab88243d02df9b56db3b9e9b8ecb239866c758132f6",
-  "plan.js": "fdc2e10a5e7e488daaefa9870dab8dbcd5a8185f64366dd3091361f2a0db3c6d",
-  "people.js": "f06514dcf7471c7573e4369a144201081b24adde7e7c404babc638e90a45709c",
+  "app.js": "8b9cd94d680f0c0ad81543d633c190594e3626690979b17c5fcabc5e76cfa0fa",
+  "work.js": "9a9f68b49bb499ea64edd45f1ae6a0b758d2dfa6b998dc383292ee004d4faf5a",
+  "plan.js": "0582396d229c8cafcf565a03f133ae3d3e753e10c32198eb5c8340cf433f15c3",
+  "people.js": "11f23956245d67403aa9e591fdcffd2830bc63b2aa1638080e3acfeedc05d08a",
   "study.js": "e69c1e9e7de6f0433688cbe6986b1f6ca184cd0ad455285314540ec6ee255795",
+  "stall.js": "969b41fe229c11d52c69a9ee62c9f8fd484bbd7a6fb8ffb6439a119275aa258c",
   "own.js": "8d6a480dc0d1368da3333d87a90e47b3374e97c4b52b07bf9074401e09a9f520",
   "update.js": "49299621b6a230e224ef3253f61e6dedebd8428c3950061dd6b80a2c5d641c25",
   "manifest.webmanifest": "b1246567a6ac7f6cdc686f2aeb8b3bb08abf448723968c2327f0a9699a3bd00c",

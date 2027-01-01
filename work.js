@@ -183,7 +183,7 @@ function editProject(p) {
     else if (d.chance === DONE) d.chance = '';
     // 区分を変えたら、つながっている用件も同じ区分にそろえる。
     if (p.createdAt && d.area !== p.area) await relink(p.id, i => ({ ...i, area: d.area }));
-    await store('readwrite', s => s.put({ createdAt: Date.now(), ...d }), 'projects');
+    await store('readwrite', s => s.put(touch({ createdAt: Date.now(), ...d })), 'projects');
     if (!who) area = d.area;
   }, p.createdAt && (async () => {
     await relink(p.id, i => ({ ...i, project: '' }));
@@ -288,7 +288,7 @@ function stepNodes(p) {
         const last = x.key === 'closing';
         // 戻したときは、済にする前の見込みに戻す。
         const chance = !last ? fresh.chance : on ? DONE : fresh.chanceBefore || '';
-        await store('readwrite', s => s.put({ ...fresh, chance, ...(last && on ? { chanceBefore: fresh.chance } : {}), steps: last && on ? finish(steps, p.area) : next }), 'projects');
+        await store('readwrite', s => s.put({ ...touch(fresh), chance, ...(last && on ? { chanceBefore: fresh.chance } : {}), steps: last && on ? finish(steps, p.area) : next }), 'projects');
         await render();
         toast(on ? `${x.name}を${monthText(now)}に済みにしました。月が違うときは「案件を直す」で変えられます` : `${x.name}を予定に戻しました`);
       },
@@ -656,7 +656,7 @@ $('memo-add').addEventListener('click', guard(async () => {
   const text = $('memo').value.trim();
   if (!text) return toast('メモを入れてください');
   const p = projectOf({ project: projectId });
-  await store('readwrite', s => s.put({ ...p, log: [...p.log, { id: crypto.randomUUID(), on: Parse.iso(new Date()), text }] }), 'projects');
+  await store('readwrite', s => s.put({ ...touch(p), log: [...p.log, { id: crypto.randomUUID(), on: Parse.iso(new Date()), text }] }), 'projects');
   $('memo').value = '';
   await render();
   toast('メモを残しました');

@@ -65,6 +65,7 @@
     <div id="person-projects"></div>
     <h2>次の面談で話すこと</h2>
     <div id="topic-list"></div>
+    <div id="topic-ask"></div>
     <div class="line"><input id="topic" type="text" aria-label="話すこと" placeholder="例：来月の担当の相談" autocomplete="off"><button id="topic-add" type="button">足す</button></div>
     <h2>面談メモ</h2>
     <textarea id="talk" rows="4" aria-label="面談メモ" placeholder="話した内容、約束したこと"></textarea>
@@ -157,6 +158,7 @@
     <dl id="checks"></dl>
     <div class="row"><button data-view="words" type="button">言葉の辞書を開く</button><button data-view="ai" type="button">iPhoneのAIの準備</button></div>
     <button id="corp-edit" class="wide" type="button">法人の決算月と税の扱い</button>
+    <button id="stall-edit" class="wide" type="button"></button>
     <h3>控えを作る</h3>
     <p class="hint">パスワードで暗号化したファイルを作ります。アプリの置き場所を変えるときも、これで移します。パスワードを忘れると開けません。</p>
     <label for="pass">パスワード（8文字以上）</label>
@@ -182,7 +184,7 @@
   </section>
 </main>
 <div class="foot">
-  <footer id="version">版 21</footer>
+  <footer id="version">版 22</footer>
   <button id="update-check" type="button">最新にする</button>
 </div>
 
@@ -227,6 +229,7 @@
 <script src="plan.js"></script>
 <script src="people.js"></script>
 <script src="study.js"></script>
+<script src="stall.js"></script>
 <script src="own.js"></script>
 </body>
 </html>

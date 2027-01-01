@@ -5,7 +5,7 @@
 const fs = require('fs');
 const { createHash } = require('crypto');
 
-const FILES = ['index.html', 'style.css', 'parse.js', 'words.js', 'backup.js', 'numbers.js', 'weight.js', 'app.js', 'work.js', 'plan.js', 'people.js', 'study.js', 'own.js', 'update.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const FILES = ['index.html', 'style.css', 'parse.js', 'words.js', 'backup.js', 'numbers.js', 'weight.js', 'app.js', 'work.js', 'plan.js', 'people.js', 'study.js', 'stall.js', 'own.js', 'update.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 const n = process.argv[2];
 if (!/^\d+$/.test(n || '')) throw new Error('版の番号を付けてください。例：node release.js 8');
 

@@ -122,6 +122,7 @@ let ownPart = '用件';
 let projects = [];
 let people = [];
 let studies = [];
+let stall = null; // 動きがない案件を知らせる日数
 let grades = null; // 見込みA〜Dごとの進捗率
 let studyLimit = null; // 1日に勉強できる上限（分）
 let corp = null; // 法人の決算月、税の扱い、設立日
@@ -245,6 +246,7 @@ async function renderToday(items) {
     ...group('部下との面談', talksToday(today)),
     ...group('今日の仕事', work.map(i => row(i, { showArea: true })), '今日が期限の仕事はありません。'),
     ...group('期限が近い案件', dueSoon.filter(p => !ownerOf(p)).map(p => projectRow(p, { showArea: true }))),
+    ...stallNodes(items, today),
     ...group('部下の期限が近い案件', dueSoon.filter(ownerOf).map(p => projectRow(p, { showArea: true }))),
     ...group('期限が近い工程', stagesSoon(today, soon)),
     ...studyToday(today),
@@ -345,6 +347,7 @@ async function render() {
   const items = await allItems();
   people = (await allOf('people')).sort((a, b) => (a.next || '9999').localeCompare(b.next || '9999') || a.createdAt - b.createdAt);
   studies = (await allOf('studies')).sort((a, b) => (a.exam || '9999').localeCompare(b.exam || '9999') || a.createdAt - b.createdAt);
+  stall = await store('readonly', s => s.get('stall'), 'settings') || null;
   grades = await store('readonly', s => s.get('grades'), 'settings') || null;
   studyLimit = await store('readonly', s => s.get('study'), 'settings') || null;
   corp = await store('readonly', s => s.get('corp'), 'settings') || null;
@@ -352,7 +355,7 @@ async function render() {
   if (view === 'work') await renderWork(items);
   if (view === 'project') await renderProject(items);
   if (view === 'report') await renderReport();
-  if (view === 'person') await renderPerson();
+  if (view === 'person') await renderPerson(items);
   if (view === 'ledger') await renderLedger();
   if (view === 'own') await renderOwn(items);
   if (view === 'settings') await checks();
@@ -735,6 +738,7 @@ async function checks() {
     ['通信なしで開く準備', ready ? 'できています' : 'まだです。一度閉じて開き直してください'],
     ['データを消えにくくする設定', kept ? '有効' : '未許可'],
   ];
+  $('stall-edit').textContent = idleLimit() ? `動きがない案件の知らせ（${idleLimit()}日）` : '動きがない案件の知らせ（日数では知らせない）';
   $('checks').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })]));
 }
 

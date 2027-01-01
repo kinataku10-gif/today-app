@@ -124,7 +124,7 @@ function editNote(p, n) {
 const newest = list => [...list].sort((a, b) => b.on.localeCompare(a.on));
 const fold = (name, nodes) => (nodes.length ? [el('details', {}, el('summary', { textContent: `${name}（${nodes.length}件）` }), el('div', { className: 'list' }, ...nodes))] : []);
 
-function renderPerson() {
+function renderPerson(items) {
   const p = personOf(personId);
   if (!p) return show('work');
   const today = Parse.iso(new Date());
@@ -147,6 +147,7 @@ function renderPerson() {
     ...(topics.length ? [el('div', { className: 'list' }, ...topics)] : []),
     ...fold('話したこと', p.topics.filter(t => t.doneOn).sort((a, b) => b.doneOn.localeCompare(a.doneOn)).map(topicRow)));
 
+  $('topic-ask').replaceChildren(...askNodes(p, items, today));
   const held = projects.filter(x => x.owner === p.id && !closed(x));
   const ended = projects.filter(x => x.owner === p.id && closed(x));
   $('person-projects').replaceChildren(

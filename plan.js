@@ -9,7 +9,7 @@ const stageLate = (s, today) => s.to < today && s.rate < 100;
 const monthStart = (s, n = 0) => { const [y, m] = s.split('-').map(Number); return Parse.iso(new Date(y, m - 1 + n, 1)); };
 const saveStages = (id, change) => {
   const p = projectOf({ project: id });
-  return store('readwrite', s => s.put({ ...p, stages: change(p.stages || []) }), 'projects');
+  return store('readwrite', s => s.put({ ...touch(p), stages: change(p.stages || []) }), 'projects');
 };
 
 // 工程の日数で重みを付けた、全体の進み具合。案件の進み具合と同じ10%きざみにする。
