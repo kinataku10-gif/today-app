@@ -165,3 +165,14 @@ tbody tr:last-child > * { border-bottom: 0; }
 .week-row .plain { display: flex; padding: 0; }
 .shares { margin-top: 8px; }
 .shares > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 4px 0; }
+#project-about { margin: 12px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rate > :is(.meta, span) { flex: none; }
+.split { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--line); }
+.sums > .sub { padding-left: 28px; }
+.ledger th button { min-height: 32px; padding: 0; max-width: 9em; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.ledger .part > * { color: var(--quiet); }
+.month-line { flex: 1; min-width: 0; }
+.month-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.field .box > input[type=month] { min-height: 44px; }
+#ledger .list { margin-top: 4px; }
+.sums strong { white-space: nowrap; }

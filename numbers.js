@@ -32,9 +32,33 @@ const Numbers = (() => {
       .map(month => ({ month, ...total(money, `${month}-01`, `${month}-31`) }));
   }
 
-  // source は、add（入れた数字を足す）、latest（最後に入れた数字を使う）、sales・profit（売上と経費の記録から）。
+  // 本業の案件の段階。時期は月までで持つ。
+  const STEPS = [
+    { key: 'contract', name: '契約', short: '契約' },
+    { key: 'exclusive', name: '独占交渉', short: '独占交渉' },
+    { key: 'closing', name: 'クロージング', short: 'クロージング' },
+  ];
+
+  // 案件の手数料。本業は売り側と買い側で別にもらい、買い側の合計は中間報酬と残りに分かれる。
+  // 中間報酬は独占交渉、そのほかはクロージングの月に計上する。法人の案件は売上だけを持つ。
+  function fees(p) {
+    const f = { sell: 0, buy: 0, middle: 0, sales: 0, ...p.fees };
+    const s = p.steps || {};
+    const part = (name, amount, key, buy = false) => ({ name, amount, key, done: Boolean(s[`${key}Done`]), on: s[key] || '', buy });
+    const parts = (p.area === '本業'
+      ? [part('売り側', f.sell, 'closing'), part('中間報酬', f.middle, 'exclusive', true), part('クロージング時', add(f.buy, -f.middle), 'closing', true)]
+      : [part('売上', f.sales, 'sales')]).filter(x => x.amount > 0)
+      // クロージングまで済んだら、独占交渉に印がなくても中間報酬は計上済みにする。
+      .map(x => (x.key === 'exclusive' && !x.done && s.closingDone ? { ...x, done: true, on: x.on || s.closing } : x));
+    const all = sum(parts.map(x => x.amount));
+    const done = sum(parts.filter(x => x.done).map(x => x.amount));
+    return { parts, total: all, done, rate: all ? Math.floor(done / all * 100) : 0 };
+  }
+
+  // source は、add（入れた数字を足す）、latest（最後に入れた数字を使う）、sales・profit（売上と経費の記録から）、fees（計上済みの手数料から）。
   function current(goal, money) {
     if (goal.source === 'sales' || goal.source === 'profit') return total(money, goal.from, goal.to)[goal.source];
+    if (goal.source === 'fees') return total(money, goal.from, goal.to).sales;
     const logs = goal.logs || [];
     if (goal.source === 'add') return sum(logs.map(l => l.value));
     return logs.reduce((best, l) => (!best || l.on >= best.on ? l : best), null)?.value ?? 0;
@@ -112,7 +136,7 @@ const Numbers = (() => {
     return { sales, cost, profit: sales - cost, count: next - first };
   }
 
-  return { read, show, total, months, current, progress, term, statement, landing };
+  return { read, show, total, STEPS, fees, months, current, progress, term, statement, landing };
 })();
 
 if (typeof module !== 'undefined') module.exports = Numbers;

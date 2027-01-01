@@ -12,6 +12,7 @@ function editPerson(p) {
     input('名前', 'text', d.name, v => { d.name = v; }),
     input('役割や担当（なくてもかまいません）', 'text', d.role, v => { d.role = v; }),
     input('次の面談の日', 'date', d.next, v => { d.next = v; }),
+    ...(projects.some(x => x.owner === p.id) ? [el('p', { className: 'hint', textContent: 'この人を消すと、この人の案件は「自分の案件」に移ります。手数料の目標は消えます。' })] : []),
   ], async () => {
     d.name = d.name.trim();
     if (!d.name) return '名前を入れてください';
@@ -19,6 +20,8 @@ function editPerson(p) {
   }, p.createdAt && (async () => {
     const held = projects.filter(x => x.owner === p.id);
     await store('readwrite', s => { for (const x of held) s.put({ ...x, owner: '' }); }, 'projects');
+    const goals = (await allOf('goals')).filter(g => g.owner === p.id);
+    await store('readwrite', s => { for (const g of goals) s.delete(g.id); }, 'goals');
     await store('readwrite', s => s.delete(p.id), 'people');
     await show('work');
   }));
@@ -40,12 +43,14 @@ function personRow(p) {
   const today = Parse.iso(new Date());
   const last = lastTalk(p);
   const late = Boolean(p.next && p.next < today);
+  const held = projects.filter(x => x.owner === p.id && !closed(x)).length;
   return line({
     title: p.name,
     late,
     meta: [
       p.next ? `次の面談 ${shortDate(p.next)}${late ? '（過ぎています）' : ''}` : '次の面談は未定',
       last && `前回から${daysSince(last, today)}日`,
+      held && `案件${held}件`,
       openTopics(p).length && `話すこと${openTopics(p).length}件`,
     ].filter(Boolean).join('・'),
     open: guard(() => openPerson(p)),
@@ -53,7 +58,7 @@ function personRow(p) {
 }
 
 function renderPeople(target) {
-  target.replaceChildren(...group('部下', people.map(personRow), 'まだいません。下の「部下を追加」から入れてください。'));
+  target.replaceChildren(...(projects.some(ownerOf) ? [button('部下全員の案件管理表を見る', () => openLedger('*'), 'main wide')] : []), ...group('部下', people.map(personRow), 'まだいません。下の「部下を追加」から入れてください。'));
 }
 
 // 今日までに面談の予定がある人を「今日」に出す。
@@ -143,6 +148,11 @@ function renderPerson() {
     ...fold('話したこと', p.topics.filter(t => t.doneOn).sort((a, b) => b.doneOn.localeCompare(a.doneOn)).map(topicRow)));
 
   const held = projects.filter(x => x.owner === p.id && !closed(x));
+  const ended = projects.filter(x => x.owner === p.id && closed(x));
+  $('person-projects').replaceChildren(
+    ...group('案件', held.map(x => projectRow(x)), 'まだありません。この人の案件は、ここから入れます。'),
+    ...fold('終わった案件', ended.map(x => projectRow(x))),
+    el('div', { className: 'row' }, button('案件を追加', () => newProject(p.id)), ...(held.length + ended.length ? [button('案件管理表', () => openLedger(p.id))] : [])));
   const goals = p.goals.map(g => {
     const node = line({ title: g.text, meta: [`${g.rate}%`, g.due && `期限 ${shortDate(g.due)}`].filter(Boolean).join('・'), late: Boolean(g.due && g.due < today && g.rate < 100), open: () => editPersonGoal(p, g) });
     node.querySelector('.body').append(bar(g.rate, 100, '目標の進み具合'));
@@ -158,7 +168,6 @@ function renderPerson() {
     open: () => editNote(p, n),
   }));
   $('person-more').replaceChildren(
-    ...group('担当の案件', held.map(x => projectRow(x)), '「案件」の画面で担当を選ぶと、ここに出ます。'),
     ...group('目標', goals, 'まだありません。'),
     button('目標を追加', () => editPersonGoal(p), 'wide'),
     ...group('接し方のメモ', notes, '「こういう人だ」という決めつけではなく、あったことと、うまくいった接し方を書きます。本人に見られても説明できる内容にとどめてください。'),

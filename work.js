@@ -8,9 +8,10 @@ const SOURCES = {
   latest: 'その時点の合計を入れる',
   sales: '売上の記録から計算する',
   profit: '売上から経費を引いて計算する',
+  fees: '案件の計上済みの手数料から計算する',
 };
 const RATES = Array.from({ length: 11 }, (_, n) => [String(n * 10), `${n * 10}%`]);
-const isAuto = goal => goal.source === 'sales' || goal.source === 'profit';
+const isAuto = goal => ['sales', 'profit', 'fees'].includes(goal.source);
 const closed = p => p.state === '終わり';
 
 // ---- 入力の画面（案件、メモ、目標、数字、売上と経費で共通） ----
@@ -65,30 +66,129 @@ const bar = (value, max, label) => el('progress', { value: Math.max(0, Math.min(
 // ---- 案件 ----
 let projectId = '';
 
+// 見込みの度合い。A がいちばん高い。
+const CHANCES = ['A', 'B', 'C', 'D', ''];
+const DONE = '済'; // 手数料がすべて入った案件。クロージング（法人は計上）の「済み」と、いつもそろえる。
+const lastStep = a => (a === '本業' ? 'closing' : 'sales');
+// 最後の段階まで済んだ形にする。月が空か先の月なら今月にし、途中の段階も済みにする。
+function finish(steps, a) {
+  const key = lastStep(a), now = thisMonth();
+  const end = steps[key] && steps[key] <= now ? steps[key] : now;
+  const next = { ...steps, [key]: end, [`${key}Done`]: true };
+  if (a === '本業') for (const k of ['contract', 'exclusive']) if (next[k]) Object.assign(next, { [k]: next[k] > end ? end : next[k], [`${k}Done`]: true });
+  return next;
+}
+const chanceName = c => c || '未定';
+// 見込みの度合いごとの進捗率。本人がアプリの中で変えられる。
+const DEFAULT_GRADES = { A: 80, B: 60, C: 40, D: 20 };
+const gradeNow = () => ({ ...DEFAULT_GRADES, ...grades });
+const gradeText = () => ['A', 'B', 'C', 'D'].map(c => `${c} ${gradeNow()[c]}%`).join('、');
+// 本業の進捗率は見込みの度合いで決まり、「済」は100%。見込みが未定なら、前に入れた数字のまま。
+const progressOf = p => (p.chance === DONE ? 100 : p.area !== '本業' ? p.rate : p.chance ? gradeNow()[p.chance] : p.rate);
+
+function editGrades() {
+  const d = Object.fromEntries(['A', 'B', 'C', 'D'].map(c => [c, String(gradeNow()[c])]));
+  openForm('見込みごとの進捗率', [
+    el('div', { className: 'fields' }, ...['A', 'B', 'C', 'D'].map(c => {
+      const node = input(`見込み${c}（%）`, 'text', d[c], v => { d[c] = v; });
+      node.querySelector('input').inputMode = 'numeric';
+      return node;
+    })),
+    el('p', { className: 'hint', textContent: '変えると、すべての案件の進捗率と、見込みを掛けた金額が変わります。「済」は100%のままです。' }),
+  ], async () => {
+    const n = ['A', 'B', 'C', 'D'].map(c => Numbers.read(d[c].replace(/[%％]/g, '')));
+    if (n.some(v => v === null || v < 0 || v > 100 || !Number.isInteger(v))) return '0から100までの数字で入れてください';
+    if (n.some((v, k) => k && v > n[k - 1])) return 'AからDへ、だんだん小さくなるように入れてください';
+    await store('readwrite', s => s.put({ id: 'grades', A: n[0], B: n[1], C: n[2], D: n[3] }), 'settings');
+  });
+}
+
+const thisMonth = () => Parse.iso(new Date()).slice(0, 7);
+const monthText = m => `${m.slice(0, 4)}年${Number(m.slice(5))}月`;
+const isMonth = m => /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
+// 部下のページで入れた案件には、その人の id が入っている。自分の案件は空。
+const ownerOf = p => personOf(p.owner)?.id || '';
+const mineIn = a => projects.filter(p => p.area === a && !ownerOf(p));
+
+// 月と、予定か済みかを並べた2つの欄。済みにして月が空なら、今月を入れる。
+function monthFields(name, d, key) {
+  const month = input(name, 'month', d[key] || '', v => { d[key] = v; });
+  month.querySelector('input').placeholder = '例：2027-03';
+  const state = select('状況', [['', '予定'], ['1', '済み']], d[`${key}Done`] ? '1' : '', v => {
+    d[`${key}Done`] = Boolean(v);
+    if (v && !d[key]) d[key] = month.querySelector('input').value = thisMonth();
+  });
+  return [month, state];
+}
+
 function editProject(p) {
-  const d = { ...p };
-  const owner = select('担当', [['', '決めていない'], ...people.map(x => [x.id, x.name])], personOf(d.owner) ? d.owner : '', v => { d.owner = v; });
-  const setOwner = () => { owner.hidden = !people.length || d.area !== '本業'; };
-  setOwner();
-  openForm(p.createdAt ? '案件を直す' : '案件を追加', [
+  const d = { about: '', chance: '', ...p };
+  const steps = { ...p.steps };
+  const was = { sell: 0, buy: 0, middle: 0, sales: 0, ...p.fees };
+  const fee = Object.fromEntries(Object.keys(was).map(k => [k, was[k] ? Numbers.show(was[k]) : '']));
+  const who = personOf(d.owner);
+  const money = (name, key) => numberInput(name, fee[key], v => { fee[key] = v; setRest(); });
+  const rest = el('p', { className: 'hint both' });
+  const setRest = () => {
+    const total = Numbers.read(fee.buy) || 0, part = Numbers.read(fee.middle) || 0;
+    rest.hidden = !(part && total > part);
+    rest.textContent = `クロージングのときの残りは${Numbers.show(total - part, '円')}です`;
+  };
+  setRest();
+  const first = input('初接触（月）', 'month', steps.first || '', v => { steps.first = v; });
+  const main = el('div', {},
+    el('p', { className: 'hint', textContent: `進捗率は見込みで決まります（${gradeText()}、済 100%）。「済」にすると、手数料はすべて計上済みになります。中間報酬だけが入ったときは、独占交渉を「済み」にします。` }),
+    el('h3', { textContent: '時期（月まで）' }),
+    el('div', { className: 'fields' }, first, el('span'), ...Numbers.STEPS.flatMap(x => monthFields(x.name, steps, x.key))),
+    el('h3', { textContent: '手数料（円）' }),
+    el('div', { className: 'fields' }, money('売り側', 'sell'), money('買い側の合計', 'buy'), money('うち中間報酬', 'middle'), rest),
+    el('p', { className: 'hint', textContent: '中間報酬は独占交渉の月に、そのほかはクロージングの月に計上します。' }));
+  const sales = el('div', {}, el('h3', { textContent: '売上' }),
+    el('div', { className: 'fields' }, money('金額（円）', 'sales'), el('span'), ...monthFields('計上する月', steps, 'sales')));
+  const rate = select('進捗率', RATES, String(d.rate), v => { d.rate = Number(v); });
+  const setArea = () => { main.hidden = d.area !== '本業'; sales.hidden = rate.hidden = d.area === '本業'; };
+  setArea();
+
+  openForm(`${who ? `${who.name}さんの` : ''}案件を${p.createdAt ? '直す' : '追加'}`, [
     input('案件の名前', 'text', d.name, v => { d.name = v; }),
+    textArea('案件の内容', d.about, v => { d.about = v; }, 3),
     el('div', { className: 'fields' },
-      select('区分', WORK_AREAS.map(a => [a, a]), d.area, v => { d.area = v; setOwner(); }),
+      ...(who ? [] : [select('区分', WORK_AREAS.map(a => [a, a]), d.area, v => { d.area = v; setArea(); })]),
       select('既存か新規か', [['既存', '既存'], ['新規', '新規']], d.type, v => { d.type = v; }),
       select('状況', STATES.map(s => [s, s]), d.state, v => { d.state = v; }),
-      select('進み具合', RATES, String(d.rate), v => { d.rate = Number(v); }),
-      input('期限', 'date', d.due, v => { d.due = v; }), owner),
+      select('見込み', ['A', 'B', 'C', 'D', DONE, ''].map(c => [c, { [DONE]: '済（100%）', A: 'A（高い）', D: 'D（低い）' }[c] || chanceName(c)]), d.chance, v => { d.chance = v; }), rate,
+      input('期限', 'date', d.due, v => { d.due = v; })),
+    main, sales,
   ], async () => {
-    if (d.area !== '本業') d.owner = '';
     d.name = d.name.trim();
+    d.about = d.about.trim();
     if (!d.name) return '案件の名前を入れてください';
+    const fees = {};
+    for (const [k, name] of [['sell', '売り側の手数料'], ['buy', '買い側の手数料の合計'], ['middle', '中間報酬'], ['sales', '売上']]) {
+      fees[k] = fee[k].trim() ? Numbers.read(fee[k]) : 0;
+      if (fees[k] === null || fees[k] < 0) return `${name}を読み取れません。300万 や 1,200,000 のように入れてください`;
+    }
+    // 見込みの「済」と最後の段階の「済み」は、どちらを変えても、もう片方をそろえる。
+    const end = `${lastStep(d.area)}Done`;
+    const closedNow = d.chance !== (p.chance || '') ? d.chance === DONE : Boolean(steps[end]);
+    if (fees.middle > fees.buy) return '中間報酬が、買い側の合計より大きくなっています。合計には中間報酬も含めてください';
+    const after = closedNow ? finish(steps, d.area) : { ...steps, [end]: false };
+    const keys = d.area === '本業' ? ['first', ...Numbers.STEPS.map(x => x.key)] : ['sales'];
+    if (keys.some(k => after[k] ? !isMonth(after[k]) : after[`${k}Done`])) return '時期は、2027-03 のように年と月で入れてください';
+    const months = keys.map(k => after[k]).filter(Boolean);
+    if (months.some((m, n) => n && m < months[n - 1])) return '時期の順番を確かめてください。初接触、契約、独占交渉、クロージングの順です';
+    d.fees = fees;
+    d.steps = after;
+    if (closedNow) d.chance = DONE;
+    else if (d.chance === DONE) d.chance = '';
     // 区分を変えたら、つながっている用件も同じ区分にそろえる。
     if (p.createdAt && d.area !== p.area) await relink(p.id, i => ({ ...i, area: d.area }));
     await store('readwrite', s => s.put({ createdAt: Date.now(), ...d }), 'projects');
-    area = d.area;
+    if (!who) area = d.area;
   }, p.createdAt && (async () => {
     await relink(p.id, i => ({ ...i, project: '' }));
     await store('readwrite', s => s.delete(p.id), 'projects');
+    if (who) return openPerson(who);
     part = '案件';
     await show('work');
   }));
@@ -99,8 +199,8 @@ async function relink(id, change) {
   await store('readwrite', s => { for (const i of linked) s.put(change(i)); });
 }
 
-const newProject = () => editProject({
-  id: crypto.randomUUID(), area, name: '', type: '既存', state: '進行中', rate: 0, due: '', log: [],
+const newProject = (owner = '') => editProject({
+  id: crypto.randomUUID(), owner, area: owner ? '本業' : area, name: '', type: '既存', state: '進行中', rate: 0, due: '', log: [],
 });
 
 const openProject = p => {
@@ -112,21 +212,23 @@ const openProject = p => {
 function projectRow(p, { showArea = false } = {}) {
   const today = Parse.iso(new Date());
   const late = Boolean(p.due && p.due < today && !closed(p));
+  const fees = Numbers.fees(p);
   const node = line({
     title: p.name,
     late,
-    meta: [showArea && p.area, p.state, `${p.rate}%`, p.due && `期限 ${shortDate(p.due)}`, late && '期限を過ぎています'].filter(Boolean).join('・'),
+    meta: [showArea && (personOf(p.owner)?.name || p.area), p.state, p.chance && `見込み${p.chance}`, `進捗${progressOf(p)}%`, fees.total && `${p.area === '本業' ? '手数料' : '売上'} ${Numbers.show(fees.total, '円')}（達成${fees.rate}%）`, p.due && `期限 ${shortDate(p.due)}`, late && '期限を過ぎています'].filter(Boolean).join('・'),
     open: guard(() => openProject(p)),
   });
-  node.querySelector('.body').append(bar(p.rate, 100, `${p.name}の進み具合`));
+  node.querySelector('.body').append(bar(progressOf(p), 100, `${p.name}の進捗率`));
   return node;
 }
 
 function renderProjects(target) {
-  const mine = projects.filter(p => p.area === area);
+  const mine = mineIn(area);
   const live = mine.filter(p => !closed(p));
   const old = mine.filter(closed);
-  const nodes = ['既存', '新規'].flatMap(t => group(`${t}の案件`, live.filter(p => p.type === t).map(p => projectRow(p))));
+  const nodes = mine.length ? [button('案件管理表を見る', () => openLedger(''), 'main wide')] : [];
+  nodes.push(...['既存', '新規'].flatMap(t => group(`${t}の案件`, live.filter(p => p.type === t).map(p => projectRow(p)))));
   if (!live.length) nodes.push(el('p', { className: 'hint empty', textContent: '案件はまだありません。下の「案件を追加」から入れてください。' }));
   if (old.length) {
     nodes.push(el('details', {}, el('summary', { textContent: `終わった案件（${old.length}件）` }),
@@ -153,8 +255,12 @@ async function renderProject(items) {
   const live = mine.filter(i => !i.done);
   const done = mine.filter(i => i.done);
   $('project-name').textContent = p.name;
-  $('project-meta').textContent = [p.area, p.type, p.state, personOf(p.owner) && `担当 ${personOf(p.owner).name}`, p.due && `期限 ${shortDate(p.due)}`].filter(Boolean).join('・');
-  $('project-rate').replaceChildren(bar(p.rate, 100, '進み具合'), el('span', { textContent: `${p.rate}%` }));
+  $('project-meta').textContent = [personOf(p.owner) ? `${personOf(p.owner).name}さんの案件` : p.area, p.type, p.state, `見込み${chanceName(p.chance)}`, p.due && `期限 ${shortDate(p.due)}`].filter(Boolean).join('・');
+  $('project-back').textContent = personOf(p.owner) ? `${personOf(p.owner).name}さんのページに戻る` : '仕事に戻る';
+  $('project-about').textContent = p.about || '';
+  $('project-about').hidden = !p.about;
+  $('project-rate').replaceChildren(el('span', { className: 'meta', textContent: '進捗率' }), bar(progressOf(p), 100, '進捗率'), el('span', { textContent: `${progressOf(p)}%` }));
+  $('project-fees').replaceChildren(...stepNodes(p), ...feeNodes(p));
   $('project-plan').replaceChildren(...projectPlan(p));
   const memos = [...p.log].sort((a, b) => b.on.localeCompare(a.on)).map(m => line({ title: m.text, meta: shortDate(m.on), open: () => editMemo(p, m) }));
   $('memo-list').replaceChildren(...(memos.length ? [el('div', { className: 'list' }, ...memos)] : []));
@@ -162,6 +268,167 @@ async function renderProject(items) {
     ...group('この案件の用件', live.map(i => (isLong(i) ? stepRow(i) : row(i))), 'まだありません。下の「用件を追加」から入れてください。'),
     ...(done.length ? [el('details', {}, el('summary', { textContent: `終わった用件（${done.length}件）` }),
       el('div', { className: 'list' }, ...done.map(i => row(i))))] : []));
+}
+
+// 案件のページに出す段階。印を付けると済みになる。
+function stepNodes(p) {
+  if (p.area !== '本業') return [];
+  const now = thisMonth();
+  const steps = { ...p.steps };
+  const row = x => {
+    const month = steps[x.key], done = Boolean(steps[`${x.key}Done`]);
+    const late = Boolean(month && !done && month < now && !closed(p));
+    return line({
+      title: x.name, late,
+      meta: [month ? `${monthText(month)}${done ? 'に済み' : 'の予定'}` : done ? '済み' : '時期は未定', late && '予定の月を過ぎています'].filter(Boolean).join('・'),
+      check: async on => {
+        // 済みにしたときは今月にする。違う月なら、あとで直してもらう。
+        const next = { ...steps, [`${x.key}Done`]: on, ...(on ? { [x.key]: now } : {}) };
+        const fresh = projectOf({ project: p.id });
+        const last = x.key === 'closing';
+        // 戻したときは、済にする前の見込みに戻す。
+        const chance = !last ? fresh.chance : on ? DONE : fresh.chanceBefore || '';
+        await store('readwrite', s => s.put({ ...fresh, chance, ...(last && on ? { chanceBefore: fresh.chance } : {}), steps: last && on ? finish(steps, p.area) : next }), 'projects');
+        await render();
+        toast(on ? `${x.name}を${monthText(now)}に済みにしました。月が違うときは「案件を直す」で変えられます` : `${x.name}を予定に戻しました`);
+      },
+      open: () => editProject(p),
+    });
+  };
+  const nodes = Numbers.STEPS.map(x => { const n = row(x); n.querySelector('input').checked = Boolean(steps[`${x.key}Done`]); return n; });
+  return group(`段階${steps.first ? `（初接触 ${monthText(steps.first)}）` : ''}`, nodes);
+}
+
+// 案件のページに出す、手数料（法人は売上）の内訳。
+function feeNodes(p) {
+  const f = Numbers.fees(p);
+  const name = p.area === '本業' ? '手数料' : '売上';
+  if (!f.total) return [el('h2', { textContent: name }), el('p', { className: 'hint', textContent: `金額はまだ入っていません。「案件を直す」から入れると、達成率が出ます。` })];
+  const yen = n => Numbers.show(n, '円');
+  const state = x => (x.done ? `${monthText(x.on)}に計上` : x.on ? `${monthText(x.on)}の予定` : '時期は未定');
+  const row = (title, v, className = '') => el('div', { className }, el('span', { className: 'meta', textContent: title }), el('strong', { textContent: v }));
+  const buy = p.fees.buy && p.area === '本業';
+  return [
+    el('h2', { textContent: `${name}（達成率 ${f.rate}%）` }), bar(f.done, f.total, `${name}の達成率`),
+    el('div', { className: 'sums' },
+      ...f.parts.filter(x => !x.buy).map(x => row(`${x.name}・${state(x)}`, yen(x.amount))),
+      ...(buy ? [row('買い側の合計', yen(p.fees.buy)), ...f.parts.filter(x => x.buy).map(x => row(`うち${x.name}・${state(x)}`, yen(x.amount), 'sub'))] : []),
+      row('合計', yen(f.total)), row('計上済み', yen(f.done)), row('まだの分', yen(f.total - f.done))),
+  ];
+}
+
+// ---- 案件管理表 ----
+let ledgerOwner = ''; // '' は自分、'*' は部下全員、それ以外はその人の id
+let ledgerPart = '一覧表';
+let ledgerYear = 0; // 今年から何年ずらして見ているか
+const openLedger = owner => { ledgerOwner = owner; ledgerYear = 0; return show('ledger'); };
+// 計上済みの手数料を、売上の記録と同じ形にして、目標の計算に使う。
+const feeMoney = owner => projects.filter(p => p.area === '本業' && ownerOf(p) === owner)
+  .flatMap(p => Numbers.fees(p).parts).filter(x => x.done).map(x => ({ type: '売上', on: `${x.on}-01`, amount: x.amount }));
+
+async function renderLedger() {
+  const everyone = ledgerOwner === '*';
+  const who = personOf(ledgerOwner);
+  if (ledgerOwner && !everyone && !who) return show('work');
+  const main = Boolean(ledgerOwner) || area !== '法人';
+  const list = everyone ? projects.filter(ownerOf) : who ? projects.filter(p => p.owner === who.id) : mineIn(main ? '本業' : '法人');
+  const name = main ? '手数料' : '売上';
+  $('ledger-back').textContent = who ? `${who.name}さんのページに戻る` : '仕事に戻る';
+  $('ledger-title').textContent = `案件管理表（${everyone ? '部下全員' : who ? `${who.name}さん` : main ? '本業・自分' : '法人'}）`;
+
+  // 終わった案件は、計上しなかった分を合計に入れない。
+  const view = list.map(p => {
+    const f = Numbers.fees(p);
+    return { p, f, total: closed(p) ? f.done : f.total };
+  });
+  const sum = (rows, pick) => rows.reduce((t, x) => t + pick(x), 0);
+  const rateOf = (done, total) => (total ? `${Math.floor(done / total * 100)}%` : '−');
+  const yen = n => (n ? Numbers.show(n) : '−');
+  const total = sum(view, x => x.total), done = sum(view, x => x.f.done);
+  const left = chance => sum(view.filter(x => !closed(x.p) && (x.p.chance || '') === chance), x => x.f.total - x.f.done);
+  const cell = (title, v) => el('div', {}, el('span', { className: 'meta', textContent: title }), el('strong', { textContent: v }));
+  const nodes = [el('div', { className: 'tabs', role: 'group', ariaLabel: '見る内容' }, ...['一覧表', '月ごとの予定'].map(t => {
+    const b = button(t, () => { ledgerPart = t; return render(); });
+    b.ariaPressed = String(ledgerPart === t);
+    return b;
+  })), el('div', { className: 'sums gap' },
+    cell(`${name}の合計`, Numbers.show(total, '円')), cell('計上済み', `${Numbers.show(done, '円')}（達成率 ${rateOf(done, total)}）`),
+    ...(main && total > done ? [cell('見込みを掛けた金額', Numbers.show(Math.round(sum(view.filter(x => !closed(x.p)), x => (x.f.total - x.f.done) * progressOf(x.p) / 100) + done), '円'))] : []),
+    ...CHANCES.filter(left).map(c => cell(`これから・見込み${chanceName(c)}`, Numbers.show(left(c), '円'))))];
+
+  const goalNodes = [];
+  if (main && !everyone) {
+    const goals = (await allOf('goals')).filter(g => g.source === 'fees' && (g.owner || '') === ledgerOwner).sort((a, b) => a.to.localeCompare(b.to));
+    goalNodes.push(el('h2', { textContent: '手数料の目標' }), ...goals.map(g => goalCard(g, feeMoney(ledgerOwner))),
+      button('手数料の目標を決める', () => newGoal(null, { owner: ledgerOwner }), 'wide'));
+  }
+  if (ledgerPart === '月ごとの予定') return $('ledger-body').replaceChildren(...nodes, ...monthNodes(list, name, everyone), ...goalNodes);
+
+  const money = main ? [['売り側', f => f.sell], ['買い側', f => f.buy], ['うち中間報酬', f => f.middle]] : [];
+  const times = main ? [{ key: 'first', short: '初接触' }, ...Numbers.STEPS] : [{ key: 'sales', short: '計上する月' }];
+  const heads = ['案件', '見込み', '進捗率', `${name}の合計`, '計上済み', '達成率', ...money.map(([t]) => t), ...times.map(x => x.short), '状況', '期限'];
+  const short = (p, x) => { const m = p.steps?.[x.key]; return m ? `${m.slice(2, 4)}/${Number(m.slice(5))}${p.steps[`${x.key}Done`] ? ' 済' : ''}` : '−'; };
+  const td = (v, className = '') => el('td', { textContent: v, className });
+  const row = ({ p, f }) => {
+    const b = button(p.name, () => openProject(p), 'quiet');
+    return el('tr', {}, el('th', { scope: 'row' }, b), td(chanceName(p.chance)), td(`${progressOf(p)}%`), td(yen(f.total)), td(yen(f.done)), td(rateOf(f.done, f.total)),
+      ...money.map(([, pick]) => td(yen(pick({ sell: 0, buy: 0, middle: 0, ...p.fees })))), ...times.map(x => td(short(p, x))), td(p.state), td(p.due ? shortDate(p.due) : '−'));
+  };
+  const head = (title, rows) => el('tr', { className: 'strong part' }, el('th', { scope: 'rowgroup', textContent: title }), td(''), td(''), td(yen(sum(rows, x => x.total))), td(yen(sum(rows, x => x.f.done))), td(rateOf(sum(rows, x => x.f.done), sum(rows, x => x.total))), ...money.map(() => td('')), ...times.map(() => td('')), td(''), td(''));
+  const live = view.filter(x => !closed(x.p)), old = view.filter(x => closed(x.p));
+  const parts = everyone ? people.map(x => [x.name, view.filter(v => v.p.owner === x.id)]) : [['進んでいる案件', live], ['終わった案件', old]];
+  nodes.push(el('h2', { textContent: '案件ごとの状況（円）' }), list.length
+    ? el('div', { className: 'scroll', tabIndex: 0, role: 'region', ariaLabel: '案件管理表' }, el('table', { className: 'ledger' },
+      el('thead', {}, el('tr', {}, ...heads.map(t => el('th', { scope: 'col', textContent: t })))),
+      el('tbody', {}, ...parts.filter(([, rows]) => rows.length).flatMap(([t, rows]) => [head(t, rows), ...rows.map(row)]))))
+    : el('p', { className: 'hint', textContent: '案件はまだありません。' }));
+  nodes.push(el('p', { className: 'hint', textContent: `横に動かすと続きが見えます。案件の名前を押すと直せます。達成率は、${name}の合計のうち計上が済んだ割合です。終わった案件で計上しなかった分は、合計に入れていません。${main ? '「見込みを掛けた金額」は、計上済みの分に、これからの分へ進捗率を掛けたものを足した目安です。' : ''}` }), ...goalNodes,
+    ...(main ? [button(`見込みごとの進捗率を変える（${gradeText()}、済 100%）`, editGrades, 'quiet')] : []));
+  $('ledger-body').replaceChildren(...nodes);
+}
+
+// 月ごとの予定。その月に済む段階と、計上する金額を見込みの度合いごとに出す。
+function monthNodes(list, name, everyone) {
+  const now = thisMonth();
+  const year = Number(now.slice(0, 4)) + ledgerYear;
+  const move = n => () => { ledgerYear += n; return render(); };
+  const events = list.flatMap(p => {
+    const parts = Numbers.fees(p).parts;
+    const steps = p.area === '本業' ? Numbers.STEPS : [{ key: 'sales', name: '売上' }];
+    return steps.map(x => ({
+      p, x, month: p.steps?.[x.key] || '', done: Boolean(p.steps?.[`${x.key}Done`]),
+      amount: parts.filter(f => f.key === x.key).reduce((t, f) => t + f.amount, 0),
+    }));
+  }).filter(e => e.done || !closed(e.p));
+  const sum = rows => rows.reduce((t, e) => t + e.amount, 0);
+  const byChance = rows => CHANCES.map(c => [c, sum(rows.filter(e => !e.done && (e.p.chance || '') === c))]).filter(([, n]) => n);
+  const months = Array.from({ length: 12 }, (_, n) => `${year}-${String(n + 1).padStart(2, '0')}`).map(month => {
+    const rows = events.filter(e => e.month === month);
+    return { month, rows, total: sum(rows), done: sum(rows.filter(e => e.done)) };
+  });
+  const most = Math.max(1, ...months.map(m => m.total));
+  const total = sum(months.flatMap(m => m.rows)), done = sum(months.flatMap(m => m.rows).filter(e => e.done));
+  const row = e => {
+    const late = !e.done && e.month < now;
+    return line({
+      title: `${e.x.name}　${e.p.name}`, late,
+      meta: [everyone && personOf(e.p.owner).name, e.done ? '済み' : `予定・見込み${chanceName(e.p.chance)}`, e.amount && `${name} ${Numbers.show(e.amount, '円')}`, late && '予定の月を過ぎています'].filter(Boolean).join('・'),
+      open: guard(() => openProject(e.p)),
+    });
+  };
+  const unset = events.filter(e => !e.month && !e.done && (e.amount || e.x.key === 'contract'));
+  return [
+    el('div', { className: 'term' }, button('前の年', move(-1)), el('strong', { textContent: `${year}年` }), button('次の年', move(1))),
+    el('p', { className: 'hint', textContent: `${year}年の${name}は、予定を含めて${Numbers.show(total, '円')}、うち計上済みが${Numbers.show(done, '円')}です。濃い棒が計上済み、薄い棒がこれからの分です。` }),
+    ...months.map(m => el('details', { className: 'month', open: m.month === now || (m.month > now && m.rows.length > 0 && m.month <= shiftDay(`${now}-01`, 92).slice(0, 7)) },
+      el('summary', {}, el('span', { className: 'month-line' },
+        el('span', { className: 'month-head' }, el('span', { textContent: `${Number(m.month.slice(5))}月${m.month === now ? '（今月）' : ''}` }),
+          el('span', { className: 'meta', textContent: [m.rows.length && `${m.rows.length}件`, m.total && Numbers.show(m.total, '円')].filter(Boolean).join('・') || '予定なし' })),
+        ...(m.total ? [el('span', { className: 'track', ariaHidden: 'true' }, at('plan', 0, m.total / most * 100), ...(m.done ? [at('fill', 0, m.done / most * 100)] : []))] : []))),
+      ...(byChance(m.rows).length ? [el('p', { className: 'hint', textContent: `これからの分：${byChance(m.rows).map(([c, n]) => `見込み${chanceName(c)} ${Numbers.show(n, '円')}`).join('、')}` })] : []),
+      ...(m.rows.length ? [el('div', { className: 'list' }, ...m.rows.map(row))] : [el('p', { className: 'hint', textContent: 'この月の予定はありません。' })]))),
+    ...fold('時期が決まっていないもの', unset.map(row)),
+  ];
 }
 
 // 話した内容に案件の名前が入っていれば、その案件につなぐ。複数の区分に同じ名前があるときは決めない。
@@ -177,7 +444,7 @@ function findProject(d) {
 // ---- 目標の数字 ----
 function editGoal(g) {
   const d = { ...g, target: g.target ? Numbers.show(g.target) : '' };
-  const sources = Object.entries(SOURCES).filter(([k]) => d.area === '法人' || (k !== 'sales' && k !== 'profit'));
+  const sources = Object.entries(SOURCES).filter(([k]) => (d.owner ? k === 'fees' : d.area === '法人' ? k !== 'fees' : k !== 'sales' && k !== 'profit'));
   const unit = input('単位', 'text', d.unit, v => { d.unit = v; });
   const setUnit = () => { unit.hidden = isAuto(d); };
   setUnit();
@@ -206,13 +473,13 @@ function editGoal(g) {
   }, g.createdAt && (() => store('readwrite', s => s.delete(g.id), 'goals')));
 }
 
-function newGoal(term) {
+function newGoal(term, fees) {
   const now = new Date();
   const year = now.getFullYear() + (now.getMonth() === 11 ? 1 : 0); // 12月に作る目標は翌年分とみなす。
-  const { from, to } = term || (area === '法人' && corp ? termAt(Parse.iso(now)) : { from: `${year}-01-01`, to: `${year}-12-31` });
+  const { from, to } = term || (area === '法人' && corp && !fees ? termAt(Parse.iso(now)) : { from: `${year}-01-01`, to: `${year}-12-31` });
   editGoal({
-    id: crypto.randomUUID(), area, name: term ? '売上目標' : '', target: 0, unit: '円',
-    source: area === '法人' ? 'sales' : 'add', from, to, logs: [],
+    id: crypto.randomUUID(), area, name: term ? '売上目標' : fees ? '手数料の目標' : '', target: 0, unit: '円',
+    source: fees ? 'fees' : area === '法人' ? 'sales' : 'add', from, to, logs: [], ...(fees ? { area: '本業', owner: fees.owner } : {}),
   });
 }
 
@@ -323,10 +590,10 @@ function moneyNodes(money) {
 
 async function renderNumbers(target) {
   const [goals, money] = await Promise.all([allOf('goals'), allOf('money')]);
-  const mine = goals.filter(g => g.area === area).sort((a, b) => a.to.localeCompare(b.to) || a.createdAt - b.createdAt);
+  const mine = goals.filter(g => g.area === area && !g.owner).sort((a, b) => a.to.localeCompare(b.to) || a.createdAt - b.createdAt);
   target.replaceChildren(
     el('h2', { textContent: '目標' }),
-    ...(mine.length ? mine.map(g => goalCard(g, money)) : [el('p', { className: 'hint', textContent: 'まだありません。名前、目標の数字、期限を入れると、今の進み具合を計算します。' })]),
+    ...(mine.length ? mine.map(g => goalCard(g, g.source === 'fees' ? feeMoney('') : money)) : [el('p', { className: 'hint', textContent: 'まだありません。名前、目標の数字、期限を入れると、今の進み具合を計算します。' })]),
     button('目標を追加', () => newGoal(), 'wide'),
     ...(area === '法人' ? moneyNodes(money) : []));
 }
@@ -382,6 +649,8 @@ async function renderReport() {
 }
 
 $('corp-edit').addEventListener('click', guard(editCorp));
+$('project-back').addEventListener('click', guard(() => { const who = personOf(projectOf({ project: projectId })?.owner); return who ? openPerson(who) : show('work'); }));
+$('ledger-back').addEventListener('click', guard(() => { const who = personOf(ledgerOwner); return who ? openPerson(who) : show('work'); }));
 $('project-edit').addEventListener('click', () => editProject(projectOf({ project: projectId })));
 $('memo-add').addEventListener('click', guard(async () => {
   const text = $('memo').value.trim();

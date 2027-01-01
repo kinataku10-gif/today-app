@@ -31,7 +31,7 @@ function editStage(p, stage) {
     d.from = from.querySelector('input').value = last ? shiftDay(last, 1) : today;
     d.to = to.querySelector('input').value = shiftDay(d.from, 6);
   };
-  const choices = projects.filter(x => x.area === area && !closed(x));
+  const choices = mineIn(area).filter(x => !closed(x));
   if (!d.project) d.project = choices[0].id;
   guess();
   const after = stage ? p.stages.filter(s => s.id !== stage.id && s.from > stage.to) : [];
@@ -119,7 +119,7 @@ function renderPlan(target, items) {
   const start = monthStart(Parse.iso(new Date()), planMonth);
   const end = monthStart(start, 2);
   const span = { from: start, days: Weight.dayNo(end) - Weight.dayNo(start) };
-  const live = projects.filter(p => p.area === area && !closed(p));
+  const live = mineIn(area).filter(p => !closed(p));
   if (!live.length) {
     target.replaceChildren(el('p', { className: 'hint empty', textContent: '工程表は、案件ごとに工程を並べて見る画面です。先に、下の「案件を追加」から案件を入れてください。' }));
     return;
@@ -141,7 +141,7 @@ function renderPlan(target, items) {
     const head = line({
       title: p.name,
       late: Boolean(p.due && p.due < Parse.iso(new Date())),
-      meta: [`${p.rate}%`, p.due && `期限 ${shortDate(p.due)}`, dated.length && `用件${dated.length}件`].filter(Boolean).join('・'),
+      meta: [`進捗${progressOf(p)}%`, p.due && `期限 ${shortDate(p.due)}`, dated.length && `用件${dated.length}件`].filter(Boolean).join('・'),
       open: guard(() => openProject(p)),
     });
     head.classList.add('head');
@@ -174,7 +174,8 @@ function projectPlan(p) {
   return [
     el('h2', { textContent: '工程' }), scale(span),
     el('div', { className: 'list' }, ...stages.map(s => stageRow(p, s, span))), add,
-    ...(rate !== p.rate ? [button(`案件の進み具合を、工程に合わせて${rate}%にする`, async () => {
+    // 本業の進捗率は見込みで決まるので、工程には合わせない。
+    ...(rate !== p.rate && (p.area !== '本業' || !p.chance) ? [button(`案件の進捗率を、工程に合わせて${rate}%にする`, async () => {
       await store('readwrite', s => s.put({ ...projectOf({ project: p.id }), rate }), 'projects');
       await render();
       toast(`${rate}%にしました`);
@@ -189,7 +190,7 @@ const stagesSoon = (today, soon) => projects.filter(p => !closed(p)).flatMap(p =
     const late = stageLate(s, today);
     return line({
       title: s.name, late,
-      meta: [p.area, p.name, `${shortDate(s.to)}まで`, `${s.rate}%`, late && '期限を過ぎています'].filter(Boolean).join('・'),
+      meta: [personOf(p.owner)?.name || p.area, p.name, `${shortDate(s.to)}まで`, `${s.rate}%`, late && '期限を過ぎています'].filter(Boolean).join('・'),
       open: guard(() => openProject(p)),
     });
   }));

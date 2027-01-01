@@ -114,7 +114,7 @@ const allItems = async () => (await store('readonly', s => s.getAll()))
     || a.createdAt - b.createdAt);
 
 // ---- 画面の切り替え ----
-const VIEWS = ['today', 'work', 'project', 'person', 'report', 'own', 'settings', 'words', 'ai', 'add', 'review'];
+const VIEWS = ['today', 'work', 'project', 'person', 'report', 'ledger', 'own', 'settings', 'words', 'ai', 'add', 'review'];
 let view = 'today';
 let area = '本業';
 let part = '用件';
@@ -122,13 +122,14 @@ let ownPart = '用件';
 let projects = [];
 let people = [];
 let studies = [];
+let grades = null; // 見込みA〜Dごとの進捗率
 let studyLimit = null; // 1日に勉強できる上限（分）
 let corp = null; // 法人の決算月、税の扱い、設立日
 const projectOf = item => projects.find(p => p.id === item.project);
 
 async function show(name) {
   view = name;
-  const tab = ['project', 'person', 'report'].includes(name) ? 'work' : name;
+  const tab = ['project', 'person', 'report', 'ledger'].includes(name) ? 'work' : name;
   for (const v of VIEWS) $(v).hidden = v !== name;
   for (const b of document.querySelectorAll('[data-view]')) {
     if (b.dataset.view === tab && b.closest('nav')) b.setAttribute('aria-current', 'page');
@@ -238,11 +239,13 @@ async function renderToday(items) {
     ? `今日は${counted.length}件、うち${counted.filter(i => i.done).length}件完了`
     : '今日の用件はまだありません';
 
+  const dueSoon = projects.filter(p => !closed(p) && p.due && p.due <= soon);
   const nodes = [
     ...group('予定', [...missed, ...events].map(i => row(i, { showArea: true }))),
     ...group('部下との面談', talksToday(today)),
     ...group('今日の仕事', work.map(i => row(i, { showArea: true })), '今日が期限の仕事はありません。'),
-    ...group('期限が近い案件', projects.filter(p => !closed(p) && p.due && p.due <= soon).map(p => projectRow(p, { showArea: true }))),
+    ...group('期限が近い案件', dueSoon.filter(p => !ownerOf(p)).map(p => projectRow(p, { showArea: true }))),
+    ...group('部下の期限が近い案件', dueSoon.filter(ownerOf).map(p => projectRow(p, { showArea: true }))),
     ...group('期限が近い工程', stagesSoon(today, soon)),
     ...studyToday(today),
     ...group('期限が近いプライベート', near.map(i => row(i))),
@@ -314,10 +317,10 @@ async function renderWork(items) {
 
 // 開いている画面に合わせて、手で入力するボタンの役割を変える。
 function setAdders() {
-  $('adders').hidden = ['person', 'report', 'add', 'review', 'settings', 'words', 'ai'].includes(view);
+  $('adders').hidden = ['person', 'report', 'ledger', 'add', 'review', 'settings', 'words', 'ai'].includes(view);
   const inWork = view === 'work' && area ? part : '用件';
   $('open-type').hidden = inWork === '数字';
-  const hasProject = projects.some(p => p.area === area && !closed(p));
+  const hasProject = mineIn(area).some(p => !closed(p));
   $('open-type').textContent = view === 'own' && ownPart === '健康' ? '体重を記録'
     : view === 'own' && ownPart === '勉強' ? (studies.length ? '勉強を記録' : '資格を追加')
       : view === 'project' ? '用件を追加'
@@ -342,6 +345,7 @@ async function render() {
   const items = await allItems();
   people = (await allOf('people')).sort((a, b) => (a.next || '9999').localeCompare(b.next || '9999') || a.createdAt - b.createdAt);
   studies = (await allOf('studies')).sort((a, b) => (a.exam || '9999').localeCompare(b.exam || '9999') || a.createdAt - b.createdAt);
+  grades = await store('readonly', s => s.get('grades'), 'settings') || null;
   studyLimit = await store('readonly', s => s.get('study'), 'settings') || null;
   corp = await store('readonly', s => s.get('corp'), 'settings') || null;
   if (view === 'today') await renderToday(items);
@@ -349,6 +353,7 @@ async function render() {
   if (view === 'project') await renderProject(items);
   if (view === 'report') await renderReport();
   if (view === 'person') await renderPerson();
+  if (view === 'ledger') await renderLedger();
   if (view === 'own') await renderOwn(items);
   if (view === 'settings') await checks();
   if (view === 'words') await renderWords(items);
@@ -381,7 +386,7 @@ function fields(d) {
     if (d.project && projectOf(d)?.area !== v) d.project = link.querySelector('select').value = '';
   });
   const choices = projects.filter(p => !closed(p) || p.id === d.project);
-  const link = select('案件', [['', '案件なし'], ...choices.map(p => [p.id, `${p.name}（${p.area}）`])], projectOf(d) ? d.project : '', v => {
+  const link = select('案件', [['', '案件なし'], ...choices.map(p => [p.id, `${p.name}（${personOf(p.owner)?.name || p.area}）`])], projectOf(d) ? d.project : '', v => {
     d.project = v;
     if (v) d.area = place.querySelector('select').value = projectOf(d).area;
   });
@@ -443,7 +448,7 @@ function edit(item, focus) {
 $('open-type').addEventListener('click', () => {
   if (view === 'work' && area && part === '案件') return newProject();
   if (view === 'work' && area && part === '部下') return newPerson();
-  if (view === 'work' && area && part === '工程表') return projects.some(p => p.area === area && !closed(p)) ? editStage() : newProject();
+  if (view === 'work' && area && part === '工程表') return mineIn(area).some(p => !closed(p)) ? editStage() : newProject();
   if (view === 'own' && ownPart === '健康') return editWeight();
   if (view === 'own' && ownPart === '勉強') return addStudyLog();
   const project = view === 'project' ? projectOf({ project: projectId }) : null;
